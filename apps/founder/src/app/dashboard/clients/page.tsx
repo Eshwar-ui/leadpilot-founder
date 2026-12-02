@@ -84,7 +84,7 @@ export default function ClientsPage() {
     const q = query.trim().toLowerCase();
     if (q) {
       out = out.filter((l) =>
-        `${l.display_id} ${l.name} ${l.phone ?? ""} ${l.telecaller_name ?? ""}`.toLowerCase().includes(q)
+        `${l.client_display_id ?? ""} ${l.display_id} ${l.name} ${l.phone ?? ""} ${l.telecaller_name ?? ""}`.toLowerCase().includes(q)
       );
     }
     return out;
@@ -131,10 +131,11 @@ export default function ClientsPage() {
   const withVisits = useMemo(() => clients.filter((l) => l.last_visit_at).length, [clients]);
 
   function exportCsv() {
-    const header = ["Lead ID", "Name", "Phone", "Client Since", "Stage", "Lifetime Value", "Last Visit", "Deal Value", "Owner", "Source"];
+    const header = ["Client ID", "Lead ID", "Name", "Phone", "Client Since", "Stage", "Lifetime Value", "Last Visit", "Deal Value", "Owner", "Source"];
     const escape = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
     const rows = visible.map((l) =>
       [
+        l.client_display_id ?? "",
         l.display_id,
         l.name,
         l.phone ?? "",
@@ -346,7 +347,7 @@ export default function ClientsPage() {
                             {l.name}
                           </Link>
                           {l.phone && <span className="block text-xs text-slate-600">{l.phone}</span>}
-                          <CopyableId id={l.id} displayId={l.display_id} className="mt-0.5" />
+                          <CopyableId id={l.id} displayId={l.client_display_id ?? l.display_id} className="mt-0.5" />
                         </td>
                         <td className="px-3 py-3 text-slate-600">
                           {formatDate(l.client_since)}

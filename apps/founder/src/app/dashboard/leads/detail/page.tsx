@@ -569,6 +569,11 @@ function LeadDetailContent() {
                   {/* No Lead row = no id to copy — a support conversation has
                       nothing to reference yet. */}
                   {lead.id && <CopyableId id={lead.id} displayId={lead.display_id} className="mt-1" />}
+                  {lead.client_display_id && (
+                    <span className="mt-1 ml-2 inline-block rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-700">
+                      {lead.client_display_id}
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   {lead.phone && (

@@ -198,6 +198,14 @@ export type OrgProfile = {
   strict_lead_scoping: boolean;
   /** Digits only, e.g. "1" for US. Null means India (91). */
   default_country_code?: string | null;
+  /** Lead / client ID format. Null = derived from the org name, e.g. VELVO-00001. */
+  lead_id_prefix?: string | null;
+  client_id_prefix?: string | null;
+  id_digits?: number | null;
+  /** What the server will actually print, for the preview. */
+  effective_lead_id_prefix?: string;
+  effective_client_id_prefix?: string;
+  effective_id_digits?: number;
 };
 
 export type OrgProfileInput = Partial<Omit<OrgProfile, "id" | "slug">>;
@@ -274,6 +282,8 @@ export const teamApi = {
 export type BoardLead = {
   id: string;
   display_id: string;
+  /** e.g. VELVO-C-00001; null until the lead becomes a client. */
+  client_display_id?: string | null;
   name: string;
   phone: string | null;
   reason: string | null;
@@ -388,6 +398,7 @@ export type LeadDetail = {
   // Guard before calling .slice()/.startsWith() on either.
   id: string | null;
   display_id: string | null;
+  client_display_id?: string | null;
   name: string;
   phone: string | null;
   reason: string | null;
