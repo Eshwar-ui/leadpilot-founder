@@ -1738,7 +1738,7 @@ export type LeadSourceSync = {
 
 export const leadSourcesApi = {
   list() {
-    return authedRequest<{ sources: LeadSourceRow[] }>("/api/lead-sources");
+    return authedRequest<{ sources: LeadSourceRow[]; service_account_email: string | null }>("/api/lead-sources");
   },
   create(input: { label: string; kind: string; config?: Record<string, unknown>; field_map?: Record<string, string> }) {
     return authedRequest<LeadSourceRow>("/api/lead-sources", { method: "POST", body: JSON.stringify(input) });
@@ -1752,4 +1752,19 @@ export const leadSourcesApi = {
   sync(id: string) {
     return authedRequest<LeadSourceSync>(`/api/lead-sources/${id}/sync`, { method: "POST" });
   },
+  /** Read a sheet without saving anything: tabs, headers, samples, suggested columns. */
+  preview(config: { spreadsheet_url: string; sheet_name?: string; header_row?: number }) {
+    return authedRequest<SheetPreview>("/api/lead-sources/preview", { method: "POST", body: JSON.stringify({ config }) });
+  },
+};
+
+export type SheetPreview = {
+  spreadsheet_title: string | null;
+  tabs: string[];
+  sheet_name: string | null;
+  headers: string[];
+  data_rows: number;
+  sample_rows: Record<string, string>[];
+  suggested_map: { name: string | null; phone: string | null; source: string | null; reason: string | null };
+  service_account_email: string | null;
 };
