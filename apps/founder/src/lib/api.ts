@@ -1465,3 +1465,227 @@ export const coachingApi = {
     return authedRequest<CoachingQueue>("/api/coaching/queue");
   },
 };
+
+// ---------------------------------------------------------------------------
+// P1: appointments (R14), ad spend + ROI (R16), conversions (R17), files (R13)
+// ---------------------------------------------------------------------------
+
+export type AppointmentStatus = "scheduled" | "confirmed" | "attended" | "no_show" | "cancelled";
+
+export type Appointment = {
+  id: string;
+  lead_id: string;
+  lead_name?: string;
+  lead_phone?: string | null;
+  is_client?: boolean;
+  status: AppointmentStatus;
+  scheduled_at: string | null;
+  notes: string | null;
+  booked_by: string | null;
+  reminder_24h_sent: boolean;
+  reminder_2h_sent: boolean;
+};
+
+export type AppointmentList = {
+  appointments: Appointment[];
+  last_30_days: { attended: number; no_show: number; cancelled: number; no_show_rate: number | null };
+};
+
+export const appointmentsApi = {
+  list(params: { start?: string; end?: string; status?: string } = {}) {
+    const q = new URLSearchParams();
+    if (params.start) q.set("start", params.start);
+    if (params.end) q.set("end", params.end);
+    if (params.status) q.set("status_filter", params.status);
+    return authedRequest<AppointmentList>(`/api/appointments?${q.toString()}`);
+  },
+  book(leadId: string, scheduledAt: string, notes?: string) {
+    return authedRequest<unknown>(`/api/leads/${leadId}/appointments`, {
+      method: "POST",
+      body: JSON.stringify({ scheduled_at: scheduledAt, notes: notes || null }),
+    });
+  },
+  setStatus(visitId: string, status: AppointmentStatus, extra: { amount?: number | null; notes?: string } = {}) {
+    return authedRequest<unknown>(`/api/visits/${visitId}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status, ...extra }),
+    });
+  },
+  reschedule(visitId: string, scheduledAt: string) {
+    return authedRequest<unknown>(`/api/visits/${visitId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ scheduled_at: scheduledAt }),
+    });
+  },
+};
+
+export type SpendRow = {
+  id: string;
+  source: string;
+  campaign_label: string | null;
+  period_start: string;
+  period_end: string;
+  amount: number;
+  currency: string;
+  entered_by: string | null;
+  updated_at: string | null;
+};
+
+export type RoiRow = {
+  source: string;
+  leads: number;
+  closed_won: number;
+  revenue: number;
+  spend: number | null;
+  cost_per_lead: number | null;
+  cost_per_close: number | null;
+  cost_per_close_status: "ok" | "not_enough_data";
+  roas: number | null;
+};
+
+export type RoiReport = {
+  start: string;
+  end: string;
+  spend_source: string;
+  min_closes_for_cost_per_close: number;
+  sources: RoiRow[];
+  totals: { leads: number; closed_won: number; revenue: number; spend: number; roas: number | null };
+};
+
+export type SpeedSummary = {
+  leads: number;
+  called: number;
+  uncalled: number;
+  median_minutes: number | null;
+  p90_minutes: number | null;
+};
+
+export type SpeedReport = {
+  start: string;
+  end: string;
+  overall: SpeedSummary;
+  by_source: (SpeedSummary & { source: string })[];
+  by_telecaller: (SpeedSummary & { telecaller_id: string | null; name: string })[];
+};
+
+export type SpendInput = {
+  source: string;
+  campaign_label?: string | null;
+  period_start: string;
+  period_end: string;
+  amount: number;
+};
+
+export const adSpendApi = {
+  list() {
+    return authedRequest<{ spend: SpendRow[]; known_sources: string[] }>("/api/ad-spend");
+  },
+  create(input: SpendInput) {
+    return authedRequest<SpendRow>("/api/ad-spend", { method: "POST", body: JSON.stringify(input) });
+  },
+  update(id: string, input: Partial<SpendInput>) {
+    return authedRequest<SpendRow>(`/api/ad-spend/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+  },
+  remove(id: string) {
+    return authedRequest<{ deleted: string }>(`/api/ad-spend/${id}`, { method: "DELETE" });
+  },
+  roi(start: string, end: string) {
+    return authedRequest<RoiReport>(`/api/ad-spend/roi?start=${start}&end=${end}`);
+  },
+  speed(start: string, end: string) {
+    return authedRequest<SpeedReport>(`/api/ad-spend/speed-to-lead?start=${start}&end=${end}`);
+  },
+};
+
+export type AdPlatform = "meta" | "google";
+
+export type AdConnection = {
+  platform: AdPlatform;
+  enabled: boolean;
+  config: Record<string, string>;
+  has_secret: boolean;
+  updated_at: string | null;
+};
+
+export type ConversionUploadRow = {
+  id: string;
+  lead_id: string;
+  lead_name: string | null;
+  deal_value: number | null;
+  platform: AdPlatform;
+  status: "pending" | "sent" | "failed" | "skipped";
+  matched_by: "click_id" | "hashed_contact" | null;
+  skip_reason: string | null;
+  attempt_count: number;
+  last_error: string | null;
+  uploaded_at: string | null;
+  created_at: string | null;
+};
+
+export const adConnectionsApi = {
+  list() {
+    return authedRequest<{ connections: AdConnection[]; uploads: ConversionUploadRow[]; notes: string[] }>(
+      "/api/ad-connections"
+    );
+  },
+  save(platform: AdPlatform, input: { enabled?: boolean; config?: Record<string, string>; secret?: Record<string, string> }) {
+    return authedRequest<AdConnection>(`/api/ad-connections/${platform}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  },
+  retry(uploadId: string) {
+    return authedRequest<{ id: string; status: string }>(`/api/ad-connections/uploads/${uploadId}/retry`, {
+      method: "POST",
+    });
+  },
+};
+
+export type OrgFileRow = {
+  id: string;
+  label: string;
+  kind: string | null;
+  source: "upload" | "link";
+  url: string | null;
+  archived: boolean;
+  shares: number;
+  opened: number;
+  created_at: string | null;
+};
+
+export const filesApi = {
+  list(includeArchived = false) {
+    return authedRequest<{ files: OrgFileRow[]; kinds: string[] }>(
+      `/api/files${includeArchived ? "?include_archived=true" : ""}`
+    );
+  },
+  addLink(input: { label: string; kind: string; url: string }) {
+    return authedRequest<OrgFileRow>("/api/files", { method: "POST", body: JSON.stringify(input) });
+  },
+  async upload(input: { label: string; kind: string; file: File }): Promise<OrgFileRow> {
+    const token = getToken();
+    if (!token) throw new ApiError(401, "Not signed in");
+    const form = new FormData();
+    form.append("label", input.label);
+    form.append("kind", input.kind);
+    form.append("file", input.file);
+    let res: Response;
+    try {
+      res = await fetch(`${API_URL}/api/files/upload`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      });
+    } catch {
+      throw new ApiError(0, "Can't reach the server. Check your connection and try again.");
+    }
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      throw new ApiError(res.status, humanizeError(res.status, body?.detail));
+    }
+    return res.json() as Promise<OrgFileRow>;
+  },
+  update(id: string, input: { label?: string; kind?: string; archived?: boolean }) {
+    return authedRequest<OrgFileRow>(`/api/files/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+  },
+};

@@ -4,37 +4,32 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutGrid,
-  BarChart3,
   BadgeCheck,
   Inbox,
   Settings,
   FileText,
-  Bell,
   ShieldCheck,
   PhoneCall,
-  GitCompareArrows,
-  GraduationCap,
-  CalendarCheck,
   Users,
   TrendingDown,
-  Ghost,
   Megaphone,
+  CalendarClock,
+  FileStack,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-// Every page that is a DESTINATION in its own right is listed here. It used to
-// be a deliberately short list, which meant six finished, real-data pages
-// (Manage Team, Attendance, Comparison, Coaching, Lead Wastage, Zombie Leads)
-// shipped in every deploy reachable only by typing their URL. Grouping, not
-// omission, is what keeps this legible — a flat list of fifteen would not be.
-//
-// Still not listed, and deliberately so, because each already has a clear
-// entry point from the page it belongs to: Pipeline Board and AI Insight Feed
-// (from the Dashboard), Lead Quality and Archived Leads (from All Leads),
-// Import Leads (from All Leads), Users & Roles / Alerts / Organisation Profile
-// / Services (from Settings), and every detail route.
-const NAV = [
+// One entry per area. Areas with several pages (Telecallers) show tabs on the
+// page itself, and Leakage is a single page with both reports, so the sidebar
+// stays short. `also` lists extra route prefixes that belong to an entry, so
+// e.g. /dashboard/team still lights up Telecallers. Notifications live in the
+// top bar's bell, not here. Not listed on purpose, because each has an entry
+// point from its parent page: Pipeline Board and AI Insight Feed (Dashboard),
+// Lead Quality, Archived and Import (All Leads), the Settings sub-pages, and
+// every detail route.
+type NavItem = { label: string; href: string; icon: typeof Users; also?: string[] };
+
+const NAV: { label: string; items: NavItem[] }[] = [
   {
     label: "Overview",
     items: [{ label: "Dashboard", href: "/dashboard", icon: LayoutGrid }],
@@ -44,6 +39,8 @@ const NAV = [
     items: [
       { label: "All Leads", href: "/dashboard/leads", icon: Inbox },
       { label: "Clients", href: "/dashboard/clients", icon: BadgeCheck },
+      { label: "Visits & Meetings", href: "/dashboard/appointments", icon: CalendarClock },
+      { label: "Brochures & Files", href: "/dashboard/files", icon: FileStack },
     ],
   },
   {
@@ -51,21 +48,17 @@ const NAV = [
     items: [{ label: "All Calls", href: "/dashboard/calls", icon: PhoneCall }],
   },
   {
-    label: "Telecallers",
+    label: "Team",
     items: [
-      { label: "Performance Matrix", href: "/dashboard/telecallers/performance", icon: BarChart3 },
-      { label: "Comparison", href: "/dashboard/telecallers/comparison", icon: GitCompareArrows },
-      { label: "Coaching", href: "/dashboard/telecallers/coaching", icon: GraduationCap },
-      { label: "Attendance", href: "/dashboard/telecallers/attendance", icon: CalendarCheck },
-      { label: "Manage Team", href: "/dashboard/team", icon: Users },
+      // One entry for every telecaller page; the page itself has tabs
+      // (Performance, Comparison, Coaching, Attendance, Team).
+      { label: "Telecallers", href: "/dashboard/telecallers/performance", icon: Users,
+        also: ["/dashboard/telecallers", "/dashboard/team"] },
     ],
   },
   {
     label: "Leakage",
-    items: [
-      { label: "Lead Wastage", href: "/dashboard/leakage/wastage", icon: TrendingDown },
-      { label: "Zombie Leads", href: "/dashboard/leakage/zombie", icon: Ghost },
-    ],
+    items: [{ label: "Leakage", href: "/dashboard/leakage", icon: TrendingDown }],
   },
   {
     label: "AI insights",
@@ -76,18 +69,18 @@ const NAV = [
     // alone collides with the CALLING campaigns the rest of the product talks
     // about. This one is money spent on Meta/Google.
     label: "Ad spend",
-    items: [{ label: "Ad Campaigns", href: "/dashboard/campaigns", icon: Megaphone }],
+    items: [{ label: "Ad Spend & ROI", href: "/dashboard/campaigns", icon: Megaphone }],
   },
   {
     label: "System",
     items: [
-      { label: "Notifications", href: "/dashboard/notifications", icon: Bell },
       { label: "Settings", href: "/dashboard/settings", icon: Settings },
     ],
   },
 ];
 
-const ALL_HREFS = NAV.flatMap((g) => g.items.map((i) => i.href));
+const ALL_ITEMS = NAV.flatMap((g) => g.items);
+const ALL_HREFS = ALL_ITEMS.flatMap((i) => [i.href, ...(i.also ?? [])]);
 
 // Exact match for "/dashboard" (the root — every other route also starts
 // with "/dashboard", so a prefix match here would light up Dashboard on
@@ -109,9 +102,13 @@ function matches(pathname: string, href: string) {
 // /dashboard/telecallers/performance/detail/call-log lights up Performance
 // Matrix. Keep this even while no nav href happens to nest under another —
 // the fallback is what stops every detail route going dark.
-function isActive(pathname: string, href: string) {
+function isActiveHref(pathname: string, href: string) {
   if (!matches(pathname, href)) return false;
   return !ALL_HREFS.some((other) => other !== href && other.length > href.length && matches(pathname, other));
+}
+
+function isActive(pathname: string, item: NavItem) {
+  return [item.href, ...(item.also ?? [])].some((h) => isActiveHref(pathname, h));
 }
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -146,7 +143,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
               <p className="mb-1 px-2.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">{group.label}</p>
               <div className="flex flex-col gap-0.5">
                 {group.items.map((item) => {
-                  const active = isActive(pathname, item.href);
+                  const active = isActive(pathname, item);
                   const Icon = item.icon;
                   return (
                     <Link key={item.href} href={item.href} onClick={onClose} className={cn("flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors", active ? "bg-primary-50 text-primary-700" : "text-slate-600 hover:bg-slate-50")}>
