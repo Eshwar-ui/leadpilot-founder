@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 import Link from "next/link";
-import { Bell, Building2, KeyRound, Sparkles, Users } from "lucide-react";
+import { Bell, Building2, KeyRound, Sparkles, Users, Sheet } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -15,6 +15,12 @@ import {
 } from "@/lib/auth";
 
 const CARDS = [
+  {
+    icon: Sheet,
+    title: "Lead Sources",
+    description: "Bring leads in automatically from a Google Sheet or a webhook.",
+    href: "/dashboard/settings/lead-sources",
+  },
   {
     icon: Users,
     title: "Users & Roles",

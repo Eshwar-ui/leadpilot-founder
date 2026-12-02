@@ -2,47 +2,85 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutGrid, BarChart3, BadgeCheck, Inbox, Settings, FileText, Bell, ShieldCheck, X } from "lucide-react";
+import {
+  LayoutGrid,
+  BadgeCheck,
+  Inbox,
+  Settings,
+  FileText,
+  ShieldCheck,
+  PhoneCall,
+  Users,
+  TrendingDown,
+  Megaphone,
+  CalendarClock,
+  FileStack,
+  X,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 
-// Intentionally near-one link per group — Attendance, Coaching, Comparison,
-// Manage Team, Pipeline Board, Lead Quality, Budget Wastage, Zombie Leads, and
-// Insight Feed are all built and live, just not linked from here. They stay
-// reachable by URL; this list is the deliberately short version.
-//
-// Clients is the exception under Leads: it's a primary surface of its own
-// (who is actually a customer, as opposed to where a deal sits in the
-// pipeline) and there is no other entry point to it.
-const NAV = [
+// One entry per area. Areas with several pages (Telecallers) show tabs on the
+// page itself, and Leakage is a single page with both reports, so the sidebar
+// stays short. `also` lists extra route prefixes that belong to an entry, so
+// e.g. /dashboard/team still lights up Telecallers. Notifications live in the
+// top bar's bell, not here. Not listed on purpose, because each has an entry
+// point from its parent page: Pipeline Board and AI Insight Feed (Dashboard),
+// Lead Quality, Archived and Import (All Leads), the Settings sub-pages, and
+// every detail route.
+type NavItem = { label: string; href: string; icon: typeof Users; also?: string[] };
+
+const NAV: { label: string; items: NavItem[] }[] = [
   {
     label: "Overview",
     items: [{ label: "Dashboard", href: "/dashboard", icon: LayoutGrid }],
-  },
-  {
-    label: "Telecallers",
-    items: [{ label: "Performance Matrix", href: "/dashboard/telecallers/performance", icon: BarChart3 }],
   },
   {
     label: "Leads",
     items: [
       { label: "All Leads", href: "/dashboard/leads", icon: Inbox },
       { label: "Clients", href: "/dashboard/clients", icon: BadgeCheck },
+      { label: "Visits & Meetings", href: "/dashboard/appointments", icon: CalendarClock },
+      { label: "Brochures & Files", href: "/dashboard/files", icon: FileStack },
     ],
+  },
+  {
+    label: "Calls",
+    items: [{ label: "All Calls", href: "/dashboard/calls", icon: PhoneCall }],
+  },
+  {
+    label: "Team",
+    items: [
+      // One entry for every telecaller page; the page itself has tabs
+      // (Performance, Comparison, Coaching, Attendance, Team).
+      { label: "Telecallers", href: "/dashboard/telecallers/performance", icon: Users,
+        also: ["/dashboard/telecallers", "/dashboard/team"] },
+    ],
+  },
+  {
+    label: "Leakage",
+    items: [{ label: "Leakage", href: "/dashboard/leakage", icon: TrendingDown }],
   },
   {
     label: "AI insights",
     items: [{ label: "Report Generator", href: "/dashboard/insights/reports", icon: FileText }],
   },
   {
+    // Its own group, and the item says "Ad" out loud, because "Campaigns"
+    // alone collides with the CALLING campaigns the rest of the product talks
+    // about. This one is money spent on Meta/Google.
+    label: "Ad spend",
+    items: [{ label: "Ad Spend & ROI", href: "/dashboard/campaigns", icon: Megaphone }],
+  },
+  {
     label: "System",
     items: [
-      { label: "Notifications", href: "/dashboard/notifications", icon: Bell },
       { label: "Settings", href: "/dashboard/settings", icon: Settings },
     ],
   },
 ];
 
-const ALL_HREFS = NAV.flatMap((g) => g.items.map((i) => i.href));
+const ALL_ITEMS = NAV.flatMap((g) => g.items);
+const ALL_HREFS = ALL_ITEMS.flatMap((i) => [i.href, ...(i.also ?? [])]);
 
 // Exact match for "/dashboard" (the root — every other route also starts
 // with "/dashboard", so a prefix match here would light up Dashboard on
@@ -54,16 +92,23 @@ function matches(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(href + "/");
 }
 
-// LONGEST match wins. The nav now lists sibling routes nested under a parent
-// that is itself a nav item (/dashboard/leads/kanban under /dashboard/leads,
-// and likewise for Lead Quality), and a plain prefix test lights up BOTH the
-// parent and the child — two highlighted rows, with no way to tell which page
-// you are actually on. Picking the most specific matching href resolves that,
-// while still letting a non-nav drill-down like /dashboard/leads/detail fall
-// back to highlighting its nearest listed ancestor.
-function isActive(pathname: string, href: string) {
+// LONGEST match wins. Whenever the nav lists a route nested under another nav
+// item, a plain prefix test lights up BOTH the parent and the child — two
+// highlighted rows, with no way to tell which page you are actually on.
+// Picking the most specific matching href resolves that, while still letting a
+// non-nav drill-down fall back to highlighting its nearest listed ancestor:
+// /dashboard/calls/detail lights up All Calls, /dashboard/leads/kanban and
+// /dashboard/leads/quality light up All Leads, and
+// /dashboard/telecallers/performance/detail/call-log lights up Performance
+// Matrix. Keep this even while no nav href happens to nest under another —
+// the fallback is what stops every detail route going dark.
+function isActiveHref(pathname: string, href: string) {
   if (!matches(pathname, href)) return false;
   return !ALL_HREFS.some((other) => other !== href && other.length > href.length && matches(pathname, other));
+}
+
+function isActive(pathname: string, item: NavItem) {
+  return [item.href, ...(item.also ?? [])].some((h) => isActiveHref(pathname, h));
 }
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -98,7 +143,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
               <p className="mb-1 px-2.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">{group.label}</p>
               <div className="flex flex-col gap-0.5">
                 {group.items.map((item) => {
-                  const active = isActive(pathname, item.href);
+                  const active = isActive(pathname, item);
                   const Icon = item.icon;
                   return (
                     <Link key={item.href} href={item.href} onClick={onClose} className={cn("flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors", active ? "bg-primary-50 text-primary-700" : "text-slate-600 hover:bg-slate-50")}>

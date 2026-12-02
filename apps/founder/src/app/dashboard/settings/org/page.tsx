@@ -57,6 +57,10 @@ function editableSnapshot(p: OrgProfile): string {
     p.industry ?? null,
     p.website_url ?? null,
     p.address ?? null,
+    p.default_country_code ?? null,
+    p.lead_id_prefix ?? null,
+    p.client_id_prefix ?? null,
+    p.id_digits ?? null,
     p.services ?? [],
     p.pricing_min ?? null,
     p.pricing_max ?? null,
@@ -189,6 +193,10 @@ export default function OrgProfilePage() {
         usps: profile.usps ?? [],
         monthly_revenue_target: profile.monthly_revenue_target ?? null,
         address: textOrNull(profile.address),
+        default_country_code: textOrNull(profile.default_country_code ?? null),
+        lead_id_prefix: textOrNull(profile.lead_id_prefix ?? null),
+        client_id_prefix: textOrNull(profile.client_id_prefix ?? null),
+        id_digits: profile.id_digits ?? null,
       };
       const updated = await orgApi.update(payload);
       setProfile(updated);
@@ -396,6 +404,68 @@ export default function OrgProfilePage() {
                     className="input resize-none"
                   />
                 )}
+              </SettingsField>
+              <SettingsField label="Default country code">
+                {(id) => (
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm text-slate-500">+</span>
+                      <input
+                        id={id}
+                        inputMode="numeric"
+                        maxLength={4}
+                        value={profile.default_country_code ?? ""}
+                        onChange={(e) => update("default_country_code", e.target.value.replace(/\D/g, ""))}
+                        placeholder="91"
+                        className="input w-24"
+                      />
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Used for phone numbers that arrive without one, e.g. from a sheet. 1 for the US, 91 for India.
+                    </p>
+                  </div>
+                )}
+              </SettingsField>
+              <SettingsField label="Lead & client ID format" className="sm:col-span-2">
+                {(id) => {
+                  const digits = profile.id_digits ?? profile.effective_id_digits ?? 5;
+                  const leadPrefix = (profile.lead_id_prefix || profile.effective_lead_id_prefix || "LEAD").toUpperCase();
+                  const clientPrefix = (profile.client_id_prefix || profile.effective_client_id_prefix || `${leadPrefix}-C`).toUpperCase();
+                  const sample = (prefix: string) => `${prefix}-${"1".padStart(digits, "0")}`;
+                  return (
+                    <div className="grid gap-3">
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <div>
+                          <label htmlFor={id} className="mb-1 block text-xs text-slate-600">Lead prefix</label>
+                          <input id={id} className="input uppercase" maxLength={20}
+                            value={profile.lead_id_prefix ?? ""}
+                            placeholder={profile.effective_lead_id_prefix ?? "LEAD"}
+                            onChange={(e) => update("lead_id_prefix", e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ""))} />
+                        </div>
+                        <div>
+                          <label htmlFor={`${id}-client`} className="mb-1 block text-xs text-slate-600">Client prefix</label>
+                          <input id={`${id}-client`} className="input uppercase" maxLength={20}
+                            value={profile.client_id_prefix ?? ""}
+                            placeholder={profile.effective_client_id_prefix ?? "LEAD-C"}
+                            onChange={(e) => update("client_id_prefix", e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ""))} />
+                        </div>
+                        <div>
+                          <label htmlFor={`${id}-digits`} className="mb-1 block text-xs text-slate-600">Number of digits</label>
+                          <select id={`${id}-digits`} className="input" value={profile.id_digits ?? ""}
+                            onChange={(e) => update("id_digits", e.target.value ? Number(e.target.value) : null)}>
+                            <option value="">Default ({profile.effective_id_digits ?? 5})</option>
+                            {[3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+                          </select>
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-600">
+                        Preview: lead <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-800">{sample(leadPrefix)}</code>,
+                        {" "}client <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-800">{sample(clientPrefix)}</code>.
+                        {" "}Numbers never change; editing the prefix relabels every existing ID.
+                      </p>
+                    </div>
+                  );
+                }}
               </SettingsField>
               <SettingsField label="Services Offered" className="sm:col-span-2">
                 {() => (

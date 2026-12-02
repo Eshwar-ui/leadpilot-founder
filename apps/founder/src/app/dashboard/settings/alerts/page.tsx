@@ -20,9 +20,24 @@ const ALERT_DEFAULTS = {
   break_threshold_min: 15,
   inactive_threshold_min: 45,
   recall_days: 90,
+  first_call_sla_minutes: 60,
+  rechurn_max_cycles: 2,
+  rechurn_enabled: 0,
+  speed_to_lead_minutes: 30,
+  missed_call_minutes: 15,
+  escalation_hourly_max: 20,
 };
 
-const ALERT_FIELDS: { key: keyof typeof ALERT_DEFAULTS; label: string; hint: string; min: number; max: number; usedIn: string }[] = [
+const ALERT_FIELDS: {
+  key: keyof typeof ALERT_DEFAULTS;
+  label: string;
+  hint: string;
+  min: number;
+  max: number;
+  usedIn: string;
+  /** Rendered as an Off/On select instead of a number input. */
+  toggle?: boolean;
+}[] = [
   {
     key: "wastage_days",
     label: "Untouched Lead Alert (Days)",
@@ -79,6 +94,55 @@ const ALERT_FIELDS: { key: keyof typeof ALERT_DEFAULTS; label: string; hint: str
     max: 730,
     usedIn: "The Clients page's “Due for recall” filter and count",
   },
+  {
+    key: "rechurn_enabled",
+    label: "Re-assign Uncalled Leads",
+    hint: "When on, a lead its owner hasn't called within the first-call limit goes back to the pool and is assigned to someone else.",
+    min: 0,
+    max: 1,
+    usedIn: "The lead pool sweep, every 5 minutes",
+    toggle: true,
+  },
+  {
+    key: "first_call_sla_minutes",
+    label: "First-Call Limit (Minutes)",
+    hint: "How long an assigned lead may wait for its first call before it is re-assigned.",
+    min: 5,
+    max: 1440,
+    usedIn: "The lead pool sweep (only when re-assigning is on)",
+  },
+  {
+    key: "rechurn_max_cycles",
+    label: "Max Re-assignments per Lead",
+    hint: "After this many re-assignments the lead stops moving and you get an escalation instead.",
+    min: 1,
+    max: 10,
+    usedIn: "The lead pool sweep and escalations",
+  },
+  {
+    key: "speed_to_lead_minutes",
+    label: "Speed-to-Lead Escalation (Minutes)",
+    hint: "Notify you when a new lead has had no call attempt for this long. 0 turns this off.",
+    min: 0,
+    max: 1440,
+    usedIn: "Escalation notifications",
+  },
+  {
+    key: "missed_call_minutes",
+    label: "Missed-Call Escalation (Minutes)",
+    hint: "Notify you when a missed inbound call hasn't been returned for this long. 0 turns this off.",
+    min: 0,
+    max: 1440,
+    usedIn: "Escalation notifications",
+  },
+  {
+    key: "escalation_hourly_max",
+    label: "Max Escalations per Hour",
+    hint: "Caps how many escalation notifications you get in an hour, so a bulk import can't flood your phone.",
+    min: 1,
+    max: 200,
+    usedIn: "Escalation notifications",
+  },
 ];
 
 const EMPTY_CONFIG: AlertConfig = {
@@ -89,6 +153,12 @@ const EMPTY_CONFIG: AlertConfig = {
   break_threshold_min: null,
   inactive_threshold_min: null,
   recall_days: null,
+  first_call_sla_minutes: null,
+  rechurn_max_cycles: null,
+  rechurn_enabled: null,
+  speed_to_lead_minutes: null,
+  missed_call_minutes: null,
+  escalation_hourly_max: null,
 };
 
 /** Fixed key order so JSON.stringify is a reliable dirty check. */
@@ -289,6 +359,19 @@ export default function AlertConfigPage() {
                         </span>
                       )}
                     </label>
+                    {f.toggle ? (
+                    <select
+                      id={inputId}
+                      value={profile.alert_config?.[f.key] ?? ""}
+                      onChange={(e) => updateField(f.key, e.target.value === "" ? null : Number(e.target.value))}
+                      aria-describedby={`${inputId}-hint`}
+                      className="input"
+                    >
+                      <option value="">Default ({ALERT_DEFAULTS[f.key] ? "On" : "Off"})</option>
+                      <option value="0">Off</option>
+                      <option value="1">On</option>
+                    </select>
+                    ) : (
                     <input
                       id={inputId}
                       type="number"
@@ -302,6 +385,7 @@ export default function AlertConfigPage() {
                       aria-describedby={err ? `${inputId}-error` : `${inputId}-hint`}
                       className={`input ${err ? "border-red-400 focus:border-red-500 focus:ring-red-200" : ""}`}
                     />
+                    )}
                     {err ? (
                       <p id={`${inputId}-error`} role="alert" className="mt-1 text-xs font-medium text-red-700">
                         {err}
@@ -334,7 +418,7 @@ export default function AlertConfigPage() {
                   <span className="min-w-56 shrink-0 text-sm font-medium text-slate-700">
                     {f.label}{" "}
                     <span className="font-mono text-slate-600">
-                      = {effective(savedProfile.alert_config, f.key)}
+                      = {f.toggle ? (effective(savedProfile.alert_config, f.key) ? "On" : "Off") : effective(savedProfile.alert_config, f.key)}
                     </span>
                     {/* Pending edits are shown as a delta rather than replacing
                         the live number — the whole defect here was a summary
