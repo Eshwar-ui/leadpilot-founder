@@ -196,6 +196,8 @@ export type OrgProfile = {
   address: string | null;
   alert_config: AlertConfig | null;
   strict_lead_scoping: boolean;
+  /** Digits only, e.g. "1" for US. Null means India (91). */
+  default_country_code?: string | null;
 };
 
 export type OrgProfileInput = Partial<Omit<OrgProfile, "id" | "slug">>;
@@ -1687,5 +1689,56 @@ export const filesApi = {
   },
   update(id: string, input: { label?: string; kind?: string; archived?: boolean }) {
     return authedRequest<OrgFileRow>(`/api/files/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Lead sources (P0 R1a): Google Sheets polling and signed webhooks
+// ---------------------------------------------------------------------------
+
+export type LeadSourceRow = {
+  id: string;
+  kind: "webhook" | "google_sheets" | string;
+  label: string;
+  enabled: boolean;
+  config: Record<string, unknown> | null;
+  field_map: Record<string, string> | null;
+  ingest_token: string;
+  ingest_path: string;
+  signature_header: string;
+  timestamp_header: string;
+  last_sync_at: string | null;
+  last_error: string | null;
+  last_error_at: string | null;
+  created_at: string | null;
+  service_account_email?: string | null;
+  sync_cursor?: string | null;
+  secret?: string;
+};
+
+export type LeadSourceSync = {
+  source: LeadSourceRow;
+  created: number;
+  re_enquiries: number;
+  skipped: number;
+  cursor: number | null;
+  error: string | null;
+};
+
+export const leadSourcesApi = {
+  list() {
+    return authedRequest<{ sources: LeadSourceRow[] }>("/api/lead-sources");
+  },
+  create(input: { label: string; kind: string; config?: Record<string, unknown>; field_map?: Record<string, string> }) {
+    return authedRequest<LeadSourceRow>("/api/lead-sources", { method: "POST", body: JSON.stringify(input) });
+  },
+  update(id: string, input: { label?: string; enabled?: boolean; config?: Record<string, unknown>; field_map?: Record<string, string> }) {
+    return authedRequest<LeadSourceRow>(`/api/lead-sources/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+  },
+  remove(id: string) {
+    return authedRequest<unknown>(`/api/lead-sources/${id}`, { method: "DELETE" });
+  },
+  sync(id: string) {
+    return authedRequest<LeadSourceSync>(`/api/lead-sources/${id}/sync`, { method: "POST" });
   },
 };

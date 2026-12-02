@@ -57,6 +57,7 @@ function editableSnapshot(p: OrgProfile): string {
     p.industry ?? null,
     p.website_url ?? null,
     p.address ?? null,
+    p.default_country_code ?? null,
     p.services ?? [],
     p.pricing_min ?? null,
     p.pricing_max ?? null,
@@ -189,6 +190,7 @@ export default function OrgProfilePage() {
         usps: profile.usps ?? [],
         monthly_revenue_target: profile.monthly_revenue_target ?? null,
         address: textOrNull(profile.address),
+        default_country_code: textOrNull(profile.default_country_code ?? null),
       };
       const updated = await orgApi.update(payload);
       setProfile(updated);
@@ -395,6 +397,27 @@ export default function OrgProfilePage() {
                     placeholder="Street, area, city, PIN"
                     className="input resize-none"
                   />
+                )}
+              </SettingsField>
+              <SettingsField label="Default country code">
+                {(id) => (
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm text-slate-500">+</span>
+                      <input
+                        id={id}
+                        inputMode="numeric"
+                        maxLength={4}
+                        value={profile.default_country_code ?? ""}
+                        onChange={(e) => update("default_country_code", e.target.value.replace(/\D/g, ""))}
+                        placeholder="91"
+                        className="input w-24"
+                      />
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Used for phone numbers that arrive without one, e.g. from a sheet. 1 for the US, 91 for India.
+                    </p>
+                  </div>
                 )}
               </SettingsField>
               <SettingsField label="Services Offered" className="sm:col-span-2">
