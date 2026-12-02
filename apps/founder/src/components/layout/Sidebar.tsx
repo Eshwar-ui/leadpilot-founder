@@ -2,25 +2,42 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutGrid, BarChart3, BadgeCheck, Inbox, Settings, FileText, Bell, ShieldCheck, X } from "lucide-react";
+import {
+  LayoutGrid,
+  BarChart3,
+  BadgeCheck,
+  Inbox,
+  Settings,
+  FileText,
+  Bell,
+  ShieldCheck,
+  PhoneCall,
+  GitCompareArrows,
+  GraduationCap,
+  CalendarCheck,
+  Users,
+  TrendingDown,
+  Ghost,
+  Megaphone,
+  X,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 
-// Intentionally near-one link per group — Attendance, Coaching, Comparison,
-// Manage Team, Pipeline Board, Lead Quality, Budget Wastage, Zombie Leads, and
-// Insight Feed are all built and live, just not linked from here. They stay
-// reachable by URL; this list is the deliberately short version.
+// Every page that is a DESTINATION in its own right is listed here. It used to
+// be a deliberately short list, which meant six finished, real-data pages
+// (Manage Team, Attendance, Comparison, Coaching, Lead Wastage, Zombie Leads)
+// shipped in every deploy reachable only by typing their URL. Grouping, not
+// omission, is what keeps this legible — a flat list of fifteen would not be.
 //
-// Clients is the exception under Leads: it's a primary surface of its own
-// (who is actually a customer, as opposed to where a deal sits in the
-// pipeline) and there is no other entry point to it.
+// Still not listed, and deliberately so, because each already has a clear
+// entry point from the page it belongs to: Pipeline Board and AI Insight Feed
+// (from the Dashboard), Lead Quality and Archived Leads (from All Leads),
+// Import Leads (from All Leads), Users & Roles / Alerts / Organisation Profile
+// / Services (from Settings), and every detail route.
 const NAV = [
   {
     label: "Overview",
     items: [{ label: "Dashboard", href: "/dashboard", icon: LayoutGrid }],
-  },
-  {
-    label: "Telecallers",
-    items: [{ label: "Performance Matrix", href: "/dashboard/telecallers/performance", icon: BarChart3 }],
   },
   {
     label: "Leads",
@@ -30,8 +47,36 @@ const NAV = [
     ],
   },
   {
+    label: "Calls",
+    items: [{ label: "All Calls", href: "/dashboard/calls", icon: PhoneCall }],
+  },
+  {
+    label: "Telecallers",
+    items: [
+      { label: "Performance Matrix", href: "/dashboard/telecallers/performance", icon: BarChart3 },
+      { label: "Comparison", href: "/dashboard/telecallers/comparison", icon: GitCompareArrows },
+      { label: "Coaching", href: "/dashboard/telecallers/coaching", icon: GraduationCap },
+      { label: "Attendance", href: "/dashboard/telecallers/attendance", icon: CalendarCheck },
+      { label: "Manage Team", href: "/dashboard/team", icon: Users },
+    ],
+  },
+  {
+    label: "Leakage",
+    items: [
+      { label: "Lead Wastage", href: "/dashboard/leakage/wastage", icon: TrendingDown },
+      { label: "Zombie Leads", href: "/dashboard/leakage/zombie", icon: Ghost },
+    ],
+  },
+  {
     label: "AI insights",
     items: [{ label: "Report Generator", href: "/dashboard/insights/reports", icon: FileText }],
+  },
+  {
+    // Its own group, and the item says "Ad" out loud, because "Campaigns"
+    // alone collides with the CALLING campaigns the rest of the product talks
+    // about. This one is money spent on Meta/Google.
+    label: "Ad spend",
+    items: [{ label: "Ad Campaigns", href: "/dashboard/campaigns", icon: Megaphone }],
   },
   {
     label: "System",
@@ -54,13 +99,16 @@ function matches(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(href + "/");
 }
 
-// LONGEST match wins. The nav now lists sibling routes nested under a parent
-// that is itself a nav item (/dashboard/leads/kanban under /dashboard/leads,
-// and likewise for Lead Quality), and a plain prefix test lights up BOTH the
-// parent and the child — two highlighted rows, with no way to tell which page
-// you are actually on. Picking the most specific matching href resolves that,
-// while still letting a non-nav drill-down like /dashboard/leads/detail fall
-// back to highlighting its nearest listed ancestor.
+// LONGEST match wins. Whenever the nav lists a route nested under another nav
+// item, a plain prefix test lights up BOTH the parent and the child — two
+// highlighted rows, with no way to tell which page you are actually on.
+// Picking the most specific matching href resolves that, while still letting a
+// non-nav drill-down fall back to highlighting its nearest listed ancestor:
+// /dashboard/calls/detail lights up All Calls, /dashboard/leads/kanban and
+// /dashboard/leads/quality light up All Leads, and
+// /dashboard/telecallers/performance/detail/call-log lights up Performance
+// Matrix. Keep this even while no nav href happens to nest under another —
+// the fallback is what stops every detail route going dark.
 function isActive(pathname: string, href: string) {
   if (!matches(pathname, href)) return false;
   return !ALL_HREFS.some((other) => other !== href && other.length > href.length && matches(pathname, other));
