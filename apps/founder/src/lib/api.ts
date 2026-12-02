@@ -167,6 +167,14 @@ export type AlertConfig = {
   inactive_threshold_min: number | null;
   /** Days without a visit before a client is due for recall. */
   recall_days: number | null;
+  /** Lead routing (PRD R4/R5). */
+  first_call_sla_minutes: number | null;
+  rechurn_max_cycles: number | null;
+  /** 1 = re-churn sweep on, 0 = off. */
+  rechurn_enabled: number | null;
+  speed_to_lead_minutes: number | null;
+  missed_call_minutes: number | null;
+  escalation_hourly_max: number | null;
 };
 
 export type OrgProfile = {
