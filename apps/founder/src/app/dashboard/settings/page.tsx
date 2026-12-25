@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 import Link from "next/link";
-import { Bell, Building2, KeyRound, Sparkles, Users, Sheet } from "lucide-react";
+import { Bell, Building2, KeyRound, MessageCircle, PhoneOff, Route, Sparkles, Users, Sheet } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -20,6 +20,24 @@ const CARDS = [
     title: "Lead Sources",
     description: "Bring leads in automatically from a Google Sheet or a webhook.",
     href: "/dashboard/settings/lead-sources",
+  },
+  {
+    icon: Route,
+    title: "Assignment Rules",
+    description: "Decide which telecaller gets each new lead.",
+    href: "/dashboard/settings/assignment-rules",
+  },
+  {
+    icon: MessageCircle,
+    title: "WhatsApp Templates",
+    description: "Messages telecallers can open in WhatsApp, ready to send.",
+    href: "/dashboard/settings/whatsapp-templates",
+  },
+  {
+    icon: PhoneOff,
+    title: "Do-Not-Call List",
+    description: "Numbers your team must not call or message.",
+    href: "/dashboard/settings/do-not-call",
   },
   {
     icon: Users,

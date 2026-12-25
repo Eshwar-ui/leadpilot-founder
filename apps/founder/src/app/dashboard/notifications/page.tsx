@@ -132,6 +132,8 @@ export default function NotificationsPage() {
       router.push(`/dashboard/leads/detail?id=${notification.entity_id}`);
     } else if (notification.entity_type === "telecaller" && notification.entity_id) {
       router.push(`/dashboard/telecallers/performance/detail?id=${notification.entity_id}`);
+    } else if (notification.entity_type === "call_log") {
+      router.push("/dashboard/escalations");
     }
   }
 

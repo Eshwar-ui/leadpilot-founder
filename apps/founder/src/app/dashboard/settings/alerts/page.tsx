@@ -26,6 +26,7 @@ const ALERT_DEFAULTS = {
   speed_to_lead_minutes: 30,
   missed_call_minutes: 15,
   escalation_hourly_max: 20,
+  digest_enabled: 1,
 };
 
 const ALERT_FIELDS: {
@@ -143,6 +144,15 @@ const ALERT_FIELDS: {
     max: 200,
     usedIn: "Escalation notifications",
   },
+  {
+    key: "digest_enabled",
+    label: "Morning Digest",
+    hint: "A summary of yesterday and what needs attention today, at 9 AM India time.",
+    min: 0,
+    max: 1,
+    usedIn: "A daily notification to founders and admins",
+    toggle: true,
+  },
 ];
 
 const EMPTY_CONFIG: AlertConfig = {
@@ -159,6 +169,7 @@ const EMPTY_CONFIG: AlertConfig = {
   speed_to_lead_minutes: null,
   missed_call_minutes: null,
   escalation_hourly_max: null,
+  digest_enabled: null,
 };
 
 /** Fixed key order so JSON.stringify is a reliable dirty check. */
