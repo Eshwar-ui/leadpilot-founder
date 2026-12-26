@@ -16,6 +16,7 @@ import { RevenueChart } from "@/components/charts/RevenueChart";
 import {
   ApiError,
   dashboardApi,
+  digestApi,
   leadsApi,
   insightsApi,
   telecallersApi,
@@ -24,6 +25,7 @@ import {
   type DashboardGoal,
   type DashboardRevenue,
   type DashboardSnapshot,
+  type Digest,
   type Insight,
   type TeamHealthEntry,
 } from "@/lib/api";
@@ -126,6 +128,12 @@ export default function DashboardPage() {
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // An extra on this page: if it fails, the card is simply not shown.
+  const [digest, setDigest] = useState<Digest | null>(null);
+  useEffect(() => {
+    digestApi.get().then(setDigest).catch(() => undefined);
+  }, []);
 
   // Initialised client-side (matches attendance/performance pages' own
   // pattern) to avoid an SSR/client Date hydration mismatch.
@@ -388,6 +396,22 @@ export default function DashboardPage() {
             cta="View Details"
             href="/dashboard/insights/feed"
           />
+        </div>
+      )}
+
+      {digest && (
+        <div className="mt-4 px-4 sm:px-6 lg:px-8">
+          <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
+            <div className="text-sm">
+              <p className="font-semibold text-slate-900">{digest.attention}</p>
+              <p className="mt-0.5 text-slate-600">{digest.yesterday}</p>
+            </div>
+            {digest.figures.open_escalations > 0 && (
+              <Link href="/dashboard/escalations" className="text-sm font-semibold text-primary-700 hover:underline">
+                {digest.figures.open_escalations} open escalation{digest.figures.open_escalations === 1 ? "" : "s"}
+              </Link>
+            )}
+          </Card>
         </div>
       )}
 

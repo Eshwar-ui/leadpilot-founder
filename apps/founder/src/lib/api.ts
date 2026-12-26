@@ -175,6 +175,8 @@ export type AlertConfig = {
   speed_to_lead_minutes: number | null;
   missed_call_minutes: number | null;
   escalation_hourly_max: number | null;
+  /** 1 = morning digest at 9 AM IST, 0 = off. */
+  digest_enabled: number | null;
 };
 
 export type OrgProfile = {
@@ -427,7 +429,11 @@ export type LeadDetail = {
   memory: MemoryBubble | null;
   follow_up: LeadFollowUp | null;
   duplicates: DuplicateLead[];
+  /** Everything that isn't a recorded call, newest first. */
+  activity: LeadActivityRow[];
 };
+
+export type LeadActivityRow = { kind: string; summary: string; at: string | null; by: string | null };
 
 /** What PATCH /api/leads/{id}/details returns — deliberately a subset of
  *  LeadDetail. Kept as its own type so it can never be mistaken for one. */
@@ -1767,4 +1773,253 @@ export type SheetPreview = {
   sample_rows: Record<string, string>[];
   suggested_map: { name: string | null; phone: string | null; source: string | null; reason: string | null };
   service_account_email: string | null;
+};
+
+// ---------------------------------------------------------------------------
+// Calling workflow: escalations, org call list, digest, Ask, rules, WhatsApp
+// templates, do-not-call.
+// ---------------------------------------------------------------------------
+
+export type EscalationType = "speed_to_lead" | "missed_call" | "rechurn_capped";
+
+export type EscalationRow = {
+  id: string;
+  type: EscalationType;
+  title: string;
+  message: string;
+  severity: string;
+  lead_id: string | null;
+  lead_name: string | null;
+  phone: string | null;
+  telecaller_id: string | null;
+  telecaller_name: string | null;
+  raised_at: string | null;
+  resolved_at: string | null;
+  /** Set only when a person closed it; null when the call itself did. */
+  resolved_by: string | null;
+};
+
+export const escalationsApi = {
+  list(opts: { state: "open" | "closed"; type?: string; telecallerId?: string; skip?: number; limit?: number }) {
+    const q = new URLSearchParams({ state: opts.state });
+    if (opts.type) q.set("type", opts.type);
+    if (opts.telecallerId) q.set("telecaller_id", opts.telecallerId);
+    if (opts.skip) q.set("skip", String(opts.skip));
+    if (opts.limit) q.set("limit", String(opts.limit));
+    return authedRequest<{ escalations: EscalationRow[]; total: number; open_counts: Record<EscalationType, number> }>(
+      `/api/escalations?${q}`
+    );
+  },
+  resolve(id: string) {
+    return authedRequest<{ id: string }>(`/api/escalations/${id}/resolve`, { method: "POST" });
+  },
+};
+
+export type OrgCallRow = TelecallerCallRow & {
+  telecaller_id: string | null;
+  telecaller_name: string | null;
+  disposition: string | null;
+};
+
+export const orgCallsApi = {
+  list(opts: { telecallerId?: string; start: string; end: string; skip: number; limit: number }) {
+    const q = new URLSearchParams({ start: opts.start, end: opts.end, skip: String(opts.skip), limit: String(opts.limit) });
+    if (opts.telecallerId) q.set("telecaller_id", opts.telecallerId);
+    return authedRequest<{ calls: OrgCallRow[]; total: number }>(`/api/calls/list?${q}`);
+  },
+};
+
+/** A phone call with a lead, recorded or not. */
+export type PhoneCallRow = {
+  id: string;
+  lead_id: string;
+  lead_name: string;
+  telecaller_name: string | null;
+  phone: string;
+  direction: string;
+  called_at: string;
+  duration_seconds: number | null;
+  disposition: string | null;
+  audio_call_id: string | null;
+  has_audio: boolean;
+};
+
+export const phoneCallsApi = {
+  /** `outcome` "none" means the telecaller didn't tap one. Counts ignore the outcome filter. */
+  list(opts: { telecallerId?: string; outcome?: string; start: string; end: string; skip: number; limit: number }) {
+    const q = new URLSearchParams({ start: opts.start, end: opts.end, skip: String(opts.skip), limit: String(opts.limit) });
+    if (opts.telecallerId) q.set("telecaller_id", opts.telecallerId);
+    if (opts.outcome) q.set("outcome", opts.outcome);
+    return authedRequest<{ calls: PhoneCallRow[]; total: number; counts: Record<string, number> }>(`/api/call-log/org?${q}`);
+  },
+};
+
+export type Digest = { date: string; yesterday: string; attention: string; figures: Record<string, number> };
+
+export const digestApi = {
+  get() {
+    return authedRequest<Digest>("/api/digest");
+  },
+};
+
+export type AskAnswer = {
+  matched: boolean;
+  question: string;
+  answer: string;
+  columns: string[];
+  rows: (string | number)[][];
+  total_rows: number;
+  link: string | null;
+  suggestions: string[];
+};
+
+export const askApi = {
+  suggestions() {
+    return authedRequest<{ suggestions: string[] }>("/api/ask/suggestions");
+  },
+  ask(question: string) {
+    return authedRequest<AskAnswer>("/api/ask", { method: "POST", body: JSON.stringify({ question }) });
+  },
+};
+
+export type AssignAction =
+  | { type: "assign"; mode: "specific"; user_id: string }
+  | { type: "assign"; mode: "round_robin"; user_ids?: string[] }
+  | { type: "assign"; mode: "percentage"; split: { user_id: string; percent: number }[] };
+
+export type RuleMatch = {
+  source?: string | string[];
+  language?: string | string[];
+  service?: string | string[];
+  value_min?: number;
+  value_max?: number;
+  verdict?: string | string[];
+  stage?: string | string[];
+  disposition?: string | string[];
+};
+
+/** What an automation does. Messages are only ever prepared: the telecaller
+ *  checks each one and presses send in WhatsApp. */
+export type AutomationAction =
+  | { type: "notify"; to?: "founders" | "owner" | "both"; preset?: string }
+  | { type: "prepare_whatsapp"; template_id: string; preset?: string }
+  | { type: "schedule_follow_up"; in_hours: number; preset?: string };
+
+export type RuleGuards = {
+  require_checked_in?: boolean;
+  timezone?: string;
+  working_hours?: { start: string; end: string; days?: number[] };
+};
+
+export type RuleInput = {
+  name: string;
+  trigger: string;
+  match: RuleMatch | null;
+  action: AssignAction | AutomationAction;
+  guards: RuleGuards | null;
+  enabled: boolean;
+};
+
+export type Rule = RuleInput & { id: string; position: number; runs: boolean };
+export type AssignmentRule = Rule & { action: AssignAction };
+
+/** Assignment rules and automations share one table; each screen shows its own. */
+export const isAssignment = (r: Rule): r is AssignmentRule => r.action.type === "assign" && r.trigger === "lead_created";
+
+export type AutomationPreset = {
+  key: string;
+  title: string;
+  trigger: string;
+  match: RuleMatch | null;
+  action: { type: AutomationAction["type"]; to?: "founders" | "owner" | "both"; preset: string };
+  /** Settings to ask for, with the value to start from. */
+  needs: { template_id?: null; in_hours?: number; value_min?: number };
+};
+
+export type AutomationRun = {
+  id: string;
+  at: string;
+  lead_id: string;
+  lead_name: string;
+  rule_id: string;
+  rule_name: string;
+  why: string;
+  result: string;
+  done: boolean;
+};
+
+export const rulesApi = {
+  list() {
+    return authedRequest<{ rules: Rule[] }>("/api/automation-rules");
+  },
+  presets() {
+    return authedRequest<{ presets: AutomationPreset[] }>("/api/automation-rules/presets");
+  },
+  /** `counts` is how often each rule worked in the last 30 days, by rule id. */
+  runs() {
+    return authedRequest<{ counts: Record<string, number>; runs: AutomationRun[] }>("/api/automation-rules/runs?limit=30");
+  },
+  create(input: RuleInput) {
+    return authedRequest<Rule>("/api/automation-rules", { method: "POST", body: JSON.stringify(input) });
+  },
+  update(id: string, input: Partial<RuleInput>) {
+    return authedRequest<Rule>(`/api/automation-rules/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+  },
+  reorder(ids: string[]) {
+    return authedRequest<{ rules: Rule[] }>("/api/automation-rules/reorder", { method: "POST", body: JSON.stringify({ ids }) });
+  },
+  remove(id: string) {
+    return authedRequest<unknown>(`/api/automation-rules/${id}`, { method: "DELETE" });
+  },
+};
+
+export type WhatsappTemplate = {
+  id: string;
+  name: string;
+  body: string;
+  attachment_url: string | null;
+  position: number;
+  archived: boolean;
+  placeholders: string[];
+  unknown_placeholders: string[];
+};
+
+type WhatsappTemplateInput = { name: string; body: string; attachment_url: string };
+
+export const whatsappTemplatesApi = {
+  list(includeArchived = false) {
+    return authedRequest<{ templates: WhatsappTemplate[]; total: number }>(
+      `/api/whatsapp-templates${includeArchived ? "?include_archived=true" : ""}`
+    );
+  },
+  create(input: WhatsappTemplateInput) {
+    return authedRequest<WhatsappTemplate>("/api/whatsapp-templates", { method: "POST", body: JSON.stringify(input) });
+  },
+  update(id: string, input: Partial<WhatsappTemplateInput> & { archived?: boolean }) {
+    return authedRequest<WhatsappTemplate>(`/api/whatsapp-templates/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+  },
+  reorder(template_ids: string[]) {
+    return authedRequest<unknown>("/api/whatsapp-templates/reorder", { method: "POST", body: JSON.stringify({ template_ids }) });
+  },
+};
+
+export type DndEntry = {
+  id: string;
+  phone: string;
+  reason: string | null;
+  source: string | null;
+  created_by_name?: string | null;
+  created_at: string | null;
+};
+
+export const dndApi = {
+  list() {
+    return authedRequest<{ entries: DndEntry[]; total: number }>("/api/dnd");
+  },
+  add(input: { phone: string; reason?: string; source: "manual" | "request" }) {
+    return authedRequest<DndEntry & { created: boolean }>("/api/dnd", { method: "POST", body: JSON.stringify(input) });
+  },
+  remove(id: string) {
+    return authedRequest<unknown>(`/api/dnd/${id}`, { method: "DELETE" });
+  },
 };

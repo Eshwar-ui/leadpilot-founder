@@ -10,55 +10,30 @@ import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { DateRangePicker, type DateRange } from "@/components/ui/DateRangePicker";
-import { ApiError, teamApi, telecallersApi, type TelecallerCallRow } from "@/lib/api";
+import { ApiError, orgCallsApi, phoneCallsApi, teamApi, type OrgCallRow, type PhoneCallRow } from "@/lib/api";
 import { cn, VERDICT_TONE } from "@/lib/utils";
 
-/* ---------------------------------------------------------------------------
- * WHY THIS PAGE FANS OUT
- *
- * There is no org-wide call-list endpoint. The backend exposes exactly two
- * things that list calls:
- *
- *   GET /api/calls/            — org-wide, but returns whole AudioCall rows
- *                                (full transcript + processed_data per call),
- *                                with no telecaller name, no lead name, no
- *                                score, no date filter and no total. Unusable
- *                                as a table.
- *   GET /api/telecallers/performance/{id}/calls
- *                              — exactly the row this table needs
- *                                (lead, duration, verdict, score, has_audio),
- *                                windowed by start/end and properly paginated
- *                                with skip/limit/total — but for ONE
- *                                telecaller at a time.
- *
- * So "All telecallers" is assembled here: ask each telecaller for their top
- * `needed` rows, merge, sort by time, slice the page. That is CORRECT, not an
- * approximation — the global top N is always a subset of the union of each
- * telecaller's own top N. `total` is the sum of the per-telecaller totals,
- * which is the real org-wide count for the window.
- *
- * Two honest consequences, both surfaced in the UI rather than hidden:
- *   1. Deep paging across everyone costs one request per telecaller per 100
- *      rows, so "All telecallers" is capped at FANOUT_ROW_CAP rows. Pick a
- *      telecaller (or narrow the dates) to page past it — that path is a
- *      single properly-paginated request per page.
- *   2. The per-telecaller endpoint is strictly role == "telecaller", so a call
- *      attributed to nobody (or to a founder/admin account) is not listed.
- *
- * If an org-wide endpoint ever lands, `fetchPage` below is the only thing that
- * has to change.
- * ------------------------------------------------------------------------- */
-
 const PAGE_SIZE = 25;
-/** The server clamps `limit` to 100 (telecallers.call_log), so that is the
- *  largest useful page to ask any one telecaller for. */
-const BACKEND_MAX_LIMIT = 100;
-/** How deep "All telecallers" will page before asking you to narrow down. */
-const FANOUT_ROW_CAP = 250;
 
 const ALL_TELECALLERS = "__all__";
 
-type Row = TelecallerCallRow & { telecaller_id: string; telecaller_name: string };
+const OUTCOME_LABEL: Record<string, string> = {
+  no_answer: "No answer",
+  busy: "Busy",
+  switched_off: "Switched off",
+  wrong_number: "Wrong number",
+  call_back: "Call back",
+  connected: "Connected",
+};
+
+const DIRECTION_LABEL: Record<string, string> = { inbound: "Incoming", outbound: "Outgoing", missed: "Missed" };
+
+function fmtSeconds(s: number | null) {
+  return s ? `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : "—";
+}
+
+type View = "recorded" | "every";
+
 type Person = { id: string; name: string };
 
 // NULLABLE: a call keeps its timestamp only once the recording is ingested —
@@ -77,77 +52,6 @@ function toISO(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** Newest first; a row with no timestamp sorts to the bottom rather than
- *  to 1970. */
-function byNewest(a: Row, b: Row) {
-  const at = a.timestamp ? Date.parse(a.timestamp) : Number.NEGATIVE_INFINITY;
-  const bt = b.timestamp ? Date.parse(b.timestamp) : Number.NEGATIVE_INFINITY;
-  return bt - at;
-}
-
-/** Every row one telecaller has in the window, down to `needed`, following
- *  skip/limit until the server says there are no more. */
-async function fetchPerson(person: Person, range: DateRange, needed: number) {
-  const rows: Row[] = [];
-  let total = 0;
-  for (let skip = 0; skip < needed; skip += BACKEND_MAX_LIMIT) {
-    const res = await telecallersApi.callLog(person.id, {
-      start: range.start,
-      end: range.end,
-      skip,
-      limit: Math.min(BACKEND_MAX_LIMIT, needed - skip),
-    });
-    total = res.total;
-    rows.push(
-      ...res.calls.map((c) => ({ ...c, telecaller_id: person.id, telecaller_name: person.name }))
-    );
-    if (res.calls.length === 0 || rows.length >= res.total) break;
-  }
-  return { rows, total };
-}
-
-type PageResult = { rows: Row[]; total: number; failed: number };
-
-async function fetchPage(people: Person[], range: DateRange, page: number): Promise<PageResult> {
-  if (people.length === 0) return { rows: [], total: 0, failed: 0 };
-
-  // One telecaller: no merging needed, so this is a plain server-side page.
-  if (people.length === 1) {
-    const person = people[0]!;
-    const res = await telecallersApi.callLog(person.id, {
-      start: range.start,
-      end: range.end,
-      skip: page * PAGE_SIZE,
-      limit: PAGE_SIZE,
-    });
-    const rows = res.calls.map((c) => ({
-      ...c,
-      telecaller_id: person.id,
-      telecaller_name: person.name,
-    }));
-    return { rows, total: res.total, failed: 0 };
-  }
-
-  const needed = Math.min((page + 1) * PAGE_SIZE, FANOUT_ROW_CAP);
-  const settled = await Promise.allSettled(people.map((p) => fetchPerson(p, range, needed)));
-
-  // One telecaller's fetch failing shouldn't blank the whole table — show what
-  // came back and say plainly that it is incomplete.
-  const ok = settled.filter((s) => s.status === "fulfilled").map((s) => s.value);
-  const failed = settled.length - ok.length;
-  if (ok.length === 0) {
-    const first = settled[0];
-    throw first && first.status === "rejected" ? first.reason : new Error("Failed to load calls");
-  }
-
-  const merged = ok.flatMap((r) => r.rows).sort(byNewest);
-  return {
-    rows: merged.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE),
-    total: ok.reduce((sum, r) => sum + r.total, 0),
-    failed,
-  };
-}
-
 export default function AllCallsPage() {
   const router = useRouter();
 
@@ -161,14 +65,18 @@ export default function AllCallsPage() {
   const [dateRange, setDateRange] = useState<DateRange | null>(null);
   const [page, setPage] = useState(0);
 
-  const [rows, setRows] = useState<Row[]>([]);
+  const [view, setView] = useState<View>("recorded");
+  const [outcome, setOutcome] = useState("");
+  const [phoneRows, setPhoneRows] = useState<PhoneCallRow[]>([]);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+
+  const [rows, setRows] = useState<OrgCallRow[]>([]);
   const [total, setTotal] = useState(0);
-  const [failed, setFailed] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // Guards against an out-of-order response overwriting a newer one when the
-  // founder changes filter or page faster than the fan-out resolves.
+  // founder changes filter or page faster than the server answers.
   const requestId = useRef(0);
 
   useEffect(() => {
@@ -178,10 +86,7 @@ export default function AllCallsPage() {
     setDateRange({ start: toISO(start), end: toISO(now) });
   }, []);
 
-  // The roster is what "all telecallers" means, so it is fetched once and
-  // retried on its own — a failure here isn't the same thing as a call-log
-  // failure, and saying so is the difference between "we're broken" and
-  // "you have no telecallers".
+  // Only for the filter: the list itself loads without it.
   const loadRoster = useCallback(() => {
     teamApi
       .list()
@@ -203,30 +108,43 @@ export default function AllCallsPage() {
   useEffect(loadRoster, [loadRoster]);
 
   const load = useCallback(() => {
-    if (!dateRange || people === null) return;
-    const selected =
-      telecallerId === ALL_TELECALLERS ? people : people.filter((p) => p.id === telecallerId);
-
+    if (!dateRange) return;
     const id = ++requestId.current;
     setLoading(true);
     setError(null);
-    fetchPage(selected, dateRange, page)
-      .then((res) => {
-        if (id !== requestId.current) return;
-        setRows(res.rows);
-        setTotal(res.total);
-        setFailed(res.failed);
+    const filter = {
+      telecallerId: telecallerId === ALL_TELECALLERS ? undefined : telecallerId,
+      start: dateRange.start,
+      end: dateRange.end,
+      skip: page * PAGE_SIZE,
+      limit: PAGE_SIZE,
+    };
+    const request =
+      view === "every"
+        ? phoneCallsApi.list({ ...filter, outcome: outcome || undefined }).then((res) => () => {
+            setPhoneRows(res.calls);
+            setCounts(res.counts);
+            setTotal(res.total);
+          })
+        : orgCallsApi.list(filter).then((res) => () => {
+            setRows(res.calls);
+            setTotal(res.total);
+          });
+    request
+      .then((show) => {
+        if (id === requestId.current) show();
       })
       .catch((e) => {
         if (id !== requestId.current) return;
         setRows([]);
+        setPhoneRows([]);
         setTotal(0);
         setError(e instanceof ApiError ? e.message : "Failed to load calls");
       })
       .finally(() => {
         if (id === requestId.current) setLoading(false);
       });
-  }, [dateRange, people, telecallerId, page]);
+  }, [dateRange, telecallerId, page, view, outcome]);
 
   useEffect(load, [load]);
 
@@ -235,12 +153,10 @@ export default function AllCallsPage() {
     next();
   }
 
-  const isFannedOut = telecallerId === ALL_TELECALLERS && (people?.length ?? 0) > 1;
-  const reachableTotal = isFannedOut ? Math.min(total, FANOUT_ROW_CAP) : total;
-  const lastPage = Math.max(0, Math.ceil(reachableTotal / PAGE_SIZE) - 1);
-  const atFanoutCeiling = isFannedOut && total > FANOUT_ROW_CAP && page >= lastPage;
+  const lastPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
   const first = total === 0 ? 0 : page * PAGE_SIZE + 1;
-  const last = page * PAGE_SIZE + rows.length;
+  const shown = view === "every" ? phoneRows.length : rows.length;
+  const last = page * PAGE_SIZE + shown;
 
   const noTelecallers = people !== null && people.length === 0 && !rosterError;
 
@@ -248,7 +164,7 @@ export default function AllCallsPage() {
     <div className="pb-10">
       <PageHeader
         title="All Calls"
-        description="Every call your telecallers logged, newest first"
+        description={view === "every" ? "Every phone call with a lead, recorded or not" : "Every recorded call, newest first"}
         action={
           <>
             <label className="sr-only" htmlFor="telecaller-filter">
@@ -285,7 +201,7 @@ export default function AllCallsPage() {
         >
           <p>{rosterError}</p>
           <p className="mt-0.5">
-            Without the telecaller list this page can&apos;t assemble the call log.{" "}
+            You can still see every call, but not filter by telecaller.{" "}
             <button className="font-semibold underline" onClick={loadRoster}>
               Retry
             </button>
@@ -305,19 +221,6 @@ export default function AllCallsPage() {
         </div>
       )}
 
-      {failed > 0 && !error && (
-        <div
-          role="status"
-          className="mx-4 mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 sm:mx-6 lg:mx-8"
-        >
-          {failed} telecaller{failed === 1 ? "'s" : "s'"} calls couldn&apos;t be loaded, so this
-          list and the count below are incomplete.{" "}
-          <button className="font-semibold underline" onClick={load}>
-            Retry
-          </button>
-        </div>
-      )}
-
       <div className="mt-4 px-4 sm:px-6 lg:px-8">
         <Card className="overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5">
@@ -326,7 +229,7 @@ export default function AllCallsPage() {
                 Call log
                 <InfoTip
                   label="What this list covers"
-                  text="Every call recorded against a telecaller account in the selected window. Score is the telecaller's handling score for that call (out of 110), not the lead's quality — a call that hasn't finished analysis has no score yet. Calls with no telecaller attached to them are not listed here."
+                  text={view === "every" ? "Every call to or from a lead's number on your telecallers' phones, whether or not it was recorded. Calls with numbers that aren't leads are never shown." : "Every call recorded in the selected window, including calls by founders and admins. Score is the telecaller's handling score for that call (out of 110), not the lead's quality — a call that hasn't finished analysis has no score yet. Outcome is what the telecaller tapped after the call."}
                 />
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
@@ -336,6 +239,33 @@ export default function AllCallsPage() {
                     ? "No calls in this range"
                     : `${total.toLocaleString("en-IN")} call${total === 1 ? "" : "s"} in range`}
               </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {view === "every" && (
+                <select
+                  aria-label="Filter by outcome"
+                  value={outcome}
+                  onChange={(e) => changeFilter(() => setOutcome(e.target.value))}
+                  className="h-[34px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600"
+                >
+                  <option value="">Any outcome</option>
+                  {[...Object.entries(OUTCOME_LABEL), ["none", "No outcome tapped"]].map(([k, label]) => (
+                    <option key={k} value={k}>{label} ({counts[k] ?? 0})</option>
+                  ))}
+                </select>
+              )}
+              <div role="group" aria-label="Which calls" className="flex rounded-lg border border-slate-200 p-0.5">
+                {([["recorded", "Recorded"], ["every", "Every call"]] as [View, string][]).map(([v, label]) => (
+                  <button
+                    key={v}
+                    aria-pressed={view === v}
+                    onClick={() => changeFilter(() => setView(v))}
+                    className={cn("rounded-md px-3 py-1.5 text-xs font-semibold", view === v ? "bg-primary-50 text-primary-700" : "text-slate-600 hover:text-slate-900")}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -350,7 +280,7 @@ export default function AllCallsPage() {
             // The banner above already said the fetch failed — don't follow it
             // with an empty state that reads as "nobody called anyone".
             null
-          ) : noTelecallers ? (
+          ) : noTelecallers && shown === 0 ? (
             <div className="px-5 py-12 text-center">
               <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-slate-50 text-slate-400">
                 <PhoneCall className="size-5" />
@@ -364,7 +294,7 @@ export default function AllCallsPage() {
                 <Button size="sm">Invite a telecaller</Button>
               </Link>
             </div>
-          ) : rows.length === 0 ? (
+          ) : shown === 0 ? (
             <div className="px-5 py-12 text-center">
               <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-slate-50 text-slate-400">
                 <PhoneCall className="size-5" />
@@ -374,20 +304,22 @@ export default function AllCallsPage() {
                 {/* Range-aware: "no calls yet" would be wrong for what is
                     really "none inside the window you picked". */}
                 Nothing between {dateRange?.start} and {dateRange?.end}
-                {telecallerId !== ALL_TELECALLERS ? " for this telecaller" : ""}. Widen the dates,
-                or check that recordings are uploading from the mobile app.
+                {telecallerId !== ALL_TELECALLERS ? " for this telecaller" : ""}
+                {view === "every" && outcome ? " with this outcome" : ""}. Widen the dates, or check that{" "}
+                {view === "every" ? "call history is turned on in" : "recordings are uploading from"} the mobile app.
               </p>
             </div>
           ) : (
             <>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[820px] text-sm">
+              {view === "every" ? <PhoneCallTable rows={phoneRows} /> : <div className="overflow-x-auto">
+                <table className="w-full min-w-[920px] text-sm">
                   <thead>
                     <tr className="border-b border-slate-100 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                       <th scope="col" className="px-5 py-3">Telecaller</th>
                       <th scope="col" className="px-3 py-3">Lead</th>
                       <th scope="col" className="px-3 py-3">Date &amp; time</th>
                       <th scope="col" className="px-3 py-3">Duration</th>
+                      <th scope="col" className="px-3 py-3">Outcome</th>
                       <th scope="col" className="px-3 py-3">Verdict</th>
                       <th scope="col" className="px-5 py-3 text-right">Score</th>
                     </tr>
@@ -399,7 +331,7 @@ export default function AllCallsPage() {
                         onClick={() => router.push(`/dashboard/calls/detail?id=${c.call_id}`)}
                         className="cursor-pointer hover:bg-slate-50"
                       >
-                        <td className="px-5 py-3 font-medium text-slate-700">{c.telecaller_name}</td>
+                        <td className="px-5 py-3 font-medium text-slate-700">{c.telecaller_name ?? "Unknown"}</td>
                         <td className="px-3 py-3">
                           <span className="flex items-center gap-1.5 font-medium text-slate-900">
                             {c.lead_name}
@@ -419,6 +351,9 @@ export default function AllCallsPage() {
                         </td>
                         <td className="px-3 py-3 font-mono text-xs text-slate-600">
                           {c.duration_label ?? "—"}
+                        </td>
+                        <td className="px-3 py-3 text-slate-600">
+                          {c.disposition ? OUTCOME_LABEL[c.disposition] ?? c.disposition : "—"}
                         </td>
                         <td className="px-3 py-3">
                           <span
@@ -443,7 +378,7 @@ export default function AllCallsPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </div>}
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3">
                 <p className="text-xs text-slate-500">
@@ -463,24 +398,59 @@ export default function AllCallsPage() {
                     variant="outline"
                     size="sm"
                     onClick={() => setPage((p) => p + 1)}
-                    disabled={page >= lastPage || last >= reachableTotal}
+                    disabled={page >= lastPage || last >= total}
                   >
                     Next
                   </Button>
                 </div>
               </div>
 
-              {atFanoutCeiling && (
-                <p className="border-t border-slate-100 bg-slate-50 px-5 py-2.5 text-xs text-slate-600">
-                  Showing the most recent {FANOUT_ROW_CAP} of {total.toLocaleString("en-IN")} calls
-                  across everyone. Pick a single telecaller above, or narrow the dates, to page
-                  through the rest.
-                </p>
-              )}
             </>
           )}
         </Card>
       </div>
+    </div>
+  );
+}
+
+function PhoneCallTable({ rows }: { rows: PhoneCallRow[] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[820px] text-sm">
+        <thead>
+          <tr className="border-b border-slate-100 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            <th scope="col" className="px-5 py-3">Telecaller</th>
+            <th scope="col" className="px-3 py-3">Lead</th>
+            <th scope="col" className="px-3 py-3">Date &amp; time</th>
+            <th scope="col" className="px-3 py-3">Direction</th>
+            <th scope="col" className="px-3 py-3">Duration</th>
+            <th scope="col" className="px-3 py-3">Outcome</th>
+            <th scope="col" className="px-5 py-3 text-right">Recording</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {rows.map((c) => (
+            <tr key={c.id}>
+              <td className="px-5 py-3 font-medium text-slate-700">{c.telecaller_name ?? "Unknown"}</td>
+              <td className="px-3 py-3">
+                <Link href={`/dashboard/leads/detail?id=${c.lead_id}`} className="font-medium text-slate-900 hover:underline">{c.lead_name}</Link>
+                <span className="block font-mono text-xs text-slate-500">{c.phone}</span>
+              </td>
+              <td className="px-3 py-3 font-mono text-xs text-slate-600">{fmtDateTime(c.called_at)}</td>
+              <td className="px-3 py-3 text-slate-600">{DIRECTION_LABEL[c.direction] ?? c.direction}</td>
+              <td className="px-3 py-3 font-mono text-xs text-slate-600">{fmtSeconds(c.duration_seconds)}</td>
+              <td className="px-3 py-3 text-slate-600">{c.disposition ? OUTCOME_LABEL[c.disposition] ?? c.disposition : "—"}</td>
+              <td className="px-5 py-3 text-right">
+                {c.audio_call_id && c.has_audio ? (
+                  <Link href={`/dashboard/calls/detail?id=${c.audio_call_id}`} className="text-xs font-semibold text-primary-700 hover:underline">Open</Link>
+                ) : (
+                  <span className="text-xs text-slate-500">None</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

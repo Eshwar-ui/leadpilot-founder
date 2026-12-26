@@ -382,7 +382,6 @@ const PLATFORM_FIELDS: Record<AdPlatform, { config: [string, string][]; secret: 
       ["login_customer_id", "Manager account ID (optional)"],
     ],
     secret: [
-      ["developer_token", "Developer token"],
       ["client_id", "OAuth client ID"],
       ["client_secret", "OAuth client secret"],
       ["refresh_token", "Refresh token"],

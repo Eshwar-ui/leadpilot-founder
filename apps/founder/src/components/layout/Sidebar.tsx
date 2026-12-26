@@ -15,6 +15,8 @@ import {
   Megaphone,
   CalendarClock,
   FileStack,
+  BellRing,
+  MessageCircleQuestion,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -58,11 +60,17 @@ const NAV: { label: string; items: NavItem[] }[] = [
   },
   {
     label: "Leakage",
-    items: [{ label: "Leakage", href: "/dashboard/leakage", icon: TrendingDown }],
+    items: [
+      { label: "Escalations", href: "/dashboard/escalations", icon: BellRing },
+      { label: "Leakage", href: "/dashboard/leakage", icon: TrendingDown },
+    ],
   },
   {
     label: "AI insights",
-    items: [{ label: "Report Generator", href: "/dashboard/insights/reports", icon: FileText }],
+    items: [
+      { label: "Ask LeadPilot", href: "/dashboard/ask", icon: MessageCircleQuestion },
+      { label: "Report Generator", href: "/dashboard/insights/reports", icon: FileText },
+    ],
   },
   {
     // Its own group, and the item says "Ad" out loud, because "Campaigns"
