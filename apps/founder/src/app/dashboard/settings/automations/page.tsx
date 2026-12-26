@@ -309,6 +309,7 @@ function SetUp({ editing, templates, onClose, onSaved }: { editing: Editing; tem
             <input id="auto-value" type="number" min={1} className="input w-40" value={value} onChange={(e) => setValue(e.target.value)} />
           </div>
         )}
+        {problem && !(asks("template_id") && templates.length === 0) && <p className="text-xs text-slate-500">{problem}</p>}
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       </div>
     </Modal>

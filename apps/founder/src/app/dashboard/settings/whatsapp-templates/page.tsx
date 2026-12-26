@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ApiError, whatsappTemplatesApi, type WhatsappTemplate } from "@/lib/api";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import { cn } from "@/lib/utils";
 
 // Must match RESOLVERS in the backend's app/services/whatsapp_share.py.
@@ -36,9 +37,12 @@ export default function WhatsappTemplatesPage() {
   const [showArchived, setShowArchived] = useState(false);
   const [editing, setEditing] = useState<WhatsappTemplate | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  useUnsavedChanges(dirty);
 
   const load = useCallback(() => {
-    whatsappTemplatesApi
+    return whatsappTemplatesApi
       .list(showArchived)
       .then((r) => {
         setError(null);
@@ -52,12 +56,22 @@ export default function WhatsappTemplatesPage() {
   }, [load]);
 
   async function run(action: () => Promise<unknown>, fallback: string) {
+    setBusy(true);
     try {
       await action();
-      load();
+      await load();
     } catch (e) {
       setError(errMsg(e, fallback));
+    } finally {
+      setBusy(false);
     }
+  }
+
+  function edit(t: WhatsappTemplate) {
+    if (t.id === editing?.id) return;
+    if (dirty && !window.confirm("You have an unsaved message. Open this template and lose it?")) return;
+    setEditing(t);
+    window.scrollTo({ top: 0 });
   }
 
   const active = (templates ?? []).filter((t) => !t.archived);
@@ -82,6 +96,7 @@ export default function WhatsappTemplatesPage() {
             load();
           }}
           onCancel={() => setEditing(null)}
+          onDirty={setDirty}
         />
         <Card>
           <CardHeader
@@ -118,9 +133,9 @@ export default function WhatsappTemplatesPage() {
                     <div className="flex items-center gap-1">
                       {!t.archived && (
                         <>
-                          <Button variant="ghost" size="sm" aria-label={`Move ${t.name} up`} disabled={i <= 0} onClick={() => move(t, -1)}><ArrowUp className="size-4" /></Button>
-                          <Button variant="ghost" size="sm" aria-label={`Move ${t.name} down`} disabled={i === active.length - 1} onClick={() => move(t, 1)}><ArrowDown className="size-4" /></Button>
-                          <Button variant="ghost" size="sm" onClick={() => { setEditing(t); window.scrollTo({ top: 0 }); }}>Edit</Button>
+                          <Button variant="ghost" size="sm" aria-label={`Move ${t.name} up`} disabled={busy || i <= 0} onClick={() => move(t, -1)}><ArrowUp className="size-4" /></Button>
+                          <Button variant="ghost" size="sm" aria-label={`Move ${t.name} down`} disabled={busy || i === active.length - 1} onClick={() => move(t, 1)}><ArrowDown className="size-4" /></Button>
+                          <Button variant="ghost" size="sm" onClick={() => edit(t)}>Edit</Button>
                         </>
                       )}
                       <Button variant="ghost" size="sm" onClick={() => run(() => whatsappTemplatesApi.update(t.id, { archived: !t.archived }), "Couldn't update that template")}>
@@ -138,13 +153,18 @@ export default function WhatsappTemplatesPage() {
   );
 }
 
-function Editor({ template, onDone, onCancel }: { template: WhatsappTemplate | null; onDone: () => void; onCancel: () => void }) {
+function Editor({ template, onDone, onCancel, onDirty }: { template: WhatsappTemplate | null; onDone: () => void; onCancel: () => void; onDirty: (dirty: boolean) => void }) {
   const [name, setName] = useState(template?.name ?? "");
   const [body, setBody] = useState(template?.body ?? "");
   const [link, setLink] = useState(template?.attachment_url ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const changed = name !== (template?.name ?? "") || body !== (template?.body ?? "") || link !== (template?.attachment_url ?? "");
+
+  useEffect(() => {
+    onDirty(changed);
+  }, [changed, onDirty]);
 
   function insert(key: string) {
     const el = bodyRef.current;

@@ -39,6 +39,8 @@ export default function EscalationsPage() {
   const [closing, setClosing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
+  // Bumped after a close, so the reload uses the filters on screen by then.
+  const [reload, setReload] = useState(0);
 
   const load = useCallback(() => {
     const id = ++requestId.current;
@@ -54,7 +56,7 @@ export default function EscalationsPage() {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, reload]);
 
   useEffect(() => {
     teamApi.list().then((m) => setTeam(m.filter((x) => x.role === "telecaller"))).catch(() => undefined);
@@ -72,7 +74,7 @@ export default function EscalationsPage() {
     try {
       await escalationsApi.resolve(row.id);
       if (data?.escalations.length === 1 && page > 0) setPage(page - 1);
-      else load();
+      else setReload((n) => n + 1);
     } catch (e) {
       setError(errMsg(e, "Couldn't close that escalation"));
     } finally {

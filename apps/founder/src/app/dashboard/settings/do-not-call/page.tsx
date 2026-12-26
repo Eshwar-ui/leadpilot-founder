@@ -50,7 +50,8 @@ export default function DoNotCallPage() {
     }
   }
 
-  const digits = query.replace(/\D/g, "");
+  // Indian numbers are stored as 10 digits, whatever was pasted here.
+  const digits = query.replace(/\D/g, "").replace(/^0+/, "").slice(-10);
   const shown = (entries ?? []).filter((e) => !digits || e.phone.includes(digits));
 
   return (

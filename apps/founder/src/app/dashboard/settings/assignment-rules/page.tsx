@@ -30,6 +30,13 @@ function describeWho(action: AssignAction, name: (id: string) => string) {
   return action.user_ids?.length ? `Shared evenly: ${action.user_ids.map(name).join(", ")}` : "Shared evenly across the team";
 }
 
+/** Everyone a rule names. Empty means the whole team. */
+function targets(action: AssignAction): string[] {
+  if (action.mode === "specific") return [action.user_id];
+  if (action.mode === "percentage") return action.split.map((s) => s.user_id);
+  return action.user_ids ?? [];
+}
+
 function describeMatch(m: RuleMatch | null) {
   if (!m) return "Every new lead";
   const parts: string[] = [];
@@ -54,14 +61,15 @@ function describeGuards(g: RuleGuards | null) {
 export default function AssignmentRulesPage() {
   const [all, setAll] = useState<Rule[] | null>(null);
   const rules = all?.filter(isAssignment) ?? null;
-  const [team, setTeam] = useState<TeamMember[]>([]);
+  const [team, setTeam] = useState<TeamMember[] | null>(null);
   const [editing, setEditing] = useState<AssignmentRule | "new" | null>(null);
   const [deleting, setDeleting] = useState<AssignmentRule | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [teamError, setTeamError] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    rulesApi
+    return rulesApi
       .list()
       .then((r) => {
         setError(null);
@@ -72,16 +80,26 @@ export default function AssignmentRulesPage() {
 
   useEffect(() => {
     load();
-    teamApi.list().then((m) => setTeam(m.filter((x) => x.role === "telecaller"))).catch((e) => setError(errMsg(e, "Couldn't load your telecallers")));
+    teamApi.list().then((m) => setTeam(m.filter((x) => x.role === "telecaller"))).catch((e) => setTeamError(errMsg(e, "Couldn't load your telecallers")));
   }, [load]);
 
-  const name = (id: string) => team.find((t) => t.id === id)?.name ?? "Former telecaller";
+  const name = (id: string) => {
+    if (!team) return "…";
+    const member = team.find((t) => t.id === id);
+    if (!member) return "Former telecaller";
+    return member.status === "Active" ? member.name : `${member.name} (inactive)`;
+  };
+  const nobodyActive = (action: AssignAction) => {
+    const ids = targets(action);
+    return team !== null && ids.length > 0 && !team.some((t) => t.status === "Active" && ids.includes(t.id));
+  };
 
   async function run(action: () => Promise<unknown>, fallback: string) {
     setBusy(true);
     try {
       await action();
-      load();
+      // Awaited, so a second click on an arrow works from the new order.
+      await load();
     } catch (e) {
       setError(errMsg(e, fallback));
     } finally {
@@ -106,10 +124,10 @@ export default function AssignmentRulesPage() {
       <PageHeader
         title="Assignment rules"
         description="Decide who gets each new lead. The first matching rule wins. If none match, leads are shared evenly."
-        action={editing === null && <Button size="sm" onClick={() => setEditing("new")}>Add rule</Button>}
+        action={editing === null && <Button size="sm" disabled={!team} onClick={() => setEditing("new")}>Add rule</Button>}
       />
       <div className="mt-6 grid gap-6 px-4 sm:px-6 lg:px-8">
-        {editing !== null && (
+        {editing !== null && team && (
           <Editor
             key={editing === "new" ? "new" : editing.id}
             rule={editing === "new" ? null : editing}
@@ -123,7 +141,7 @@ export default function AssignmentRulesPage() {
         )}
         <Card>
           <CardHeader title="Rules" description="Checked from top to bottom. A telecaller always keeps a lead they add themselves." />
-          {error && <p role="alert" className="px-5 pt-4 text-sm text-red-700">{error}</p>}
+          {(error ?? teamError) && <p role="alert" className="px-5 pt-4 text-sm text-red-700">{error ?? teamError}</p>}
           {!rules ? (
             !error && <div className="p-5"><Skeleton block className="h-24 w-full" /></div>
           ) : rules.length === 0 ? (
@@ -140,6 +158,9 @@ export default function AssignmentRulesPage() {
                       <p className="mt-1 text-sm text-slate-600">{describeMatch(r.match)}</p>
                       <p className="text-sm text-slate-600">Goes to: {describeWho(r.action, name)}</p>
                       {guards && <p className="mt-1 text-xs text-slate-500">{guards}</p>}
+                      {r.enabled && nobodyActive(r.action) && (
+                        <p className="mt-1 text-xs font-medium text-amber-700">Nobody in this rule is active, so its leads wait unassigned. Edit it to choose someone else.</p>
+                      )}
                       {r.enabled && catchAll !== -1 && i > catchAll && (
                         <p className="mt-1 text-xs font-medium text-amber-700">Never reached: rule {catchAll + 1} above already takes every lead.</p>
                       )}
@@ -148,7 +169,7 @@ export default function AssignmentRulesPage() {
                       <Button variant="ghost" size="sm" aria-label={`Move ${r.name} up`} disabled={busy || i === 0} onClick={() => move(i, -1)}><ArrowUp className="size-4" /></Button>
                       <Button variant="ghost" size="sm" aria-label={`Move ${r.name} down`} disabled={busy || i === rules.length - 1} onClick={() => move(i, 1)}><ArrowDown className="size-4" /></Button>
                       <Button variant="ghost" size="sm" disabled={busy} onClick={() => run(() => rulesApi.update(r.id, { enabled: !r.enabled }), "Couldn't update that rule")}>{r.enabled ? "Turn off" : "Turn on"}</Button>
-                      <Button variant="ghost" size="sm" onClick={() => { setEditing(r); window.scrollTo({ top: 0 }); }}>Edit</Button>
+                      <Button variant="ghost" size="sm" disabled={!team || editing !== null} onClick={() => { setEditing(r); window.scrollTo({ top: 0 }); }}>Edit</Button>
                       <Button variant="ghost" size="sm" onClick={() => setDeleting(r)}>Delete</Button>
                     </div>
                   </li>
@@ -179,14 +200,16 @@ type Mode = AssignAction["mode"];
 
 function Editor({ rule, team, onDone, onCancel }: { rule: AssignmentRule | null; team: TeamMember[]; onDone: () => void; onCancel: () => void }) {
   const a = rule?.action;
+  const isTelecaller = (id: string) => team.some((t) => t.id === id);
+  const removed = a ? targets(a).filter((id) => !isTelecaller(id)).length : 0;
   const [name, setName] = useState(rule?.name ?? "");
   const [sources, setSources] = useState(list(rule?.match?.source).join(", "));
   const [known, setKnown] = useState<string[]>([]);
   const [mode, setMode] = useState<Mode>(a?.mode ?? "round_robin");
-  const [one, setOne] = useState(a?.mode === "specific" ? a.user_id : "");
-  const [some, setSome] = useState<string[]>(a?.mode === "round_robin" ? a.user_ids ?? [] : []);
+  const [one, setOne] = useState(a?.mode === "specific" && isTelecaller(a.user_id) ? a.user_id : "");
+  const [some, setSome] = useState<string[]>(a?.mode === "round_robin" ? (a.user_ids ?? []).filter(isTelecaller) : []);
   const [split, setSplit] = useState<Record<string, string>>(
-    a?.mode === "percentage" ? Object.fromEntries(a.split.map((s) => [s.user_id, String(s.percent)])) : {}
+    a?.mode === "percentage" ? Object.fromEntries(a.split.filter((s) => isTelecaller(s.user_id)).map((s) => [s.user_id, String(s.percent)])) : {}
   );
   const [checkedIn, setCheckedIn] = useState(rule?.guards?.require_checked_in ?? false);
   const wh = rule?.guards?.working_hours;
@@ -200,6 +223,11 @@ function Editor({ rule, team, onDone, onCancel }: { rule: AssignmentRule | null;
   useEffect(() => {
     adSpendApi.list().then((r) => setKnown(r.known_sources)).catch(() => undefined);
   }, []);
+
+  // Inactive people get no leads, so offer them only where already chosen.
+  const chosen = (id: string) => one === id || some.includes(id) || Number(split[id]) > 0;
+  const people = team.filter((t) => t.status === "Active" || chosen(t.id));
+  const label = (t: TeamMember) => (t.status === "Active" ? t.name : `${t.name} (inactive)`);
 
   const total = Object.values(split).reduce((sum, v) => sum + (Number(v) || 0), 0);
   const problem =
@@ -267,19 +295,24 @@ function Editor({ rule, team, onDone, onCancel }: { rule: AssignmentRule | null;
             ))}
           </div>
           <div className="mt-3">
-            {team.length === 0 ? (
-              <p className="text-sm text-slate-500">You have no telecallers yet.</p>
+            {removed > 0 && (
+              <p className="mb-2 text-xs font-medium text-amber-700">
+                {removed === 1 ? "Someone" : `${removed} people`} in this rule no longer {removed === 1 ? "works" : "work"} as a telecaller and will be taken out when you save. Check who gets the lead.
+              </p>
+            )}
+            {people.length === 0 ? (
+              <p className="text-sm text-slate-500">You have no active telecallers yet.</p>
             ) : mode === "specific" ? (
               <select aria-label="Telecaller" className="input max-w-xs" value={one} onChange={(e) => setOne(e.target.value)}>
                 <option value="">Choose a telecaller</option>
-                {team.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                {people.map((t) => <option key={t.id} value={t.id}>{label(t)}</option>)}
               </select>
             ) : mode === "round_robin" ? (
               <>
                 <div className="flex flex-wrap gap-3">
-                  {team.map((t) => (
+                  {people.map((t) => (
                     <label key={t.id} className="flex items-center gap-2 text-sm text-slate-700">
-                      <input type="checkbox" checked={some.includes(t.id)} onChange={() => setSome(toggle(some, t.id))} /> {t.name}
+                      <input type="checkbox" checked={some.includes(t.id)} onChange={() => setSome(toggle(some, t.id))} /> {label(t)}
                     </label>
                   ))}
                 </div>
@@ -287,9 +320,9 @@ function Editor({ rule, team, onDone, onCancel }: { rule: AssignmentRule | null;
               </>
             ) : (
               <div className="grid max-w-sm gap-2">
-                {team.map((t) => (
+                {people.map((t) => (
                   <label key={t.id} className="flex items-center justify-between gap-3 text-sm text-slate-700">
-                    {t.name}
+                    {label(t)}
                     <span className="flex items-center gap-1">
                       <input type="number" min={0} max={100} className="input w-20" value={split[t.id] ?? ""} onChange={(e) => setSplit({ ...split, [t.id]: e.target.value })} /> %
                     </span>
