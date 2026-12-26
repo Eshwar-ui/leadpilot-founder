@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { DateRangePicker, type DateRange } from "@/components/ui/DateRangePicker";
-import { ApiError, orgCallsApi, teamApi, type OrgCallRow } from "@/lib/api";
+import { ApiError, orgCallsApi, phoneCallsApi, teamApi, type OrgCallRow, type PhoneCallRow } from "@/lib/api";
 import { cn, VERDICT_TONE } from "@/lib/utils";
 
 const PAGE_SIZE = 25;
@@ -25,6 +25,14 @@ const OUTCOME_LABEL: Record<string, string> = {
   call_back: "Call back",
   connected: "Connected",
 };
+
+const DIRECTION_LABEL: Record<string, string> = { inbound: "Incoming", outbound: "Outgoing", missed: "Missed" };
+
+function fmtSeconds(s: number | null) {
+  return s ? `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : "—";
+}
+
+type View = "recorded" | "every";
 
 type Person = { id: string; name: string };
 
@@ -56,6 +64,11 @@ export default function AllCallsPage() {
   // Attendance page uses.
   const [dateRange, setDateRange] = useState<DateRange | null>(null);
   const [page, setPage] = useState(0);
+
+  const [view, setView] = useState<View>("recorded");
+  const [outcome, setOutcome] = useState("");
+  const [phoneRows, setPhoneRows] = useState<PhoneCallRow[]>([]);
+  const [counts, setCounts] = useState<Record<string, number>>({});
 
   const [rows, setRows] = useState<OrgCallRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -99,29 +112,39 @@ export default function AllCallsPage() {
     const id = ++requestId.current;
     setLoading(true);
     setError(null);
-    orgCallsApi
-      .list({
-        telecallerId: telecallerId === ALL_TELECALLERS ? undefined : telecallerId,
-        start: dateRange.start,
-        end: dateRange.end,
-        skip: page * PAGE_SIZE,
-        limit: PAGE_SIZE,
-      })
-      .then((res) => {
-        if (id !== requestId.current) return;
-        setRows(res.calls);
-        setTotal(res.total);
+    const filter = {
+      telecallerId: telecallerId === ALL_TELECALLERS ? undefined : telecallerId,
+      start: dateRange.start,
+      end: dateRange.end,
+      skip: page * PAGE_SIZE,
+      limit: PAGE_SIZE,
+    };
+    const request =
+      view === "every"
+        ? phoneCallsApi.list({ ...filter, outcome: outcome || undefined }).then((res) => () => {
+            setPhoneRows(res.calls);
+            setCounts(res.counts);
+            setTotal(res.total);
+          })
+        : orgCallsApi.list(filter).then((res) => () => {
+            setRows(res.calls);
+            setTotal(res.total);
+          });
+    request
+      .then((show) => {
+        if (id === requestId.current) show();
       })
       .catch((e) => {
         if (id !== requestId.current) return;
         setRows([]);
+        setPhoneRows([]);
         setTotal(0);
         setError(e instanceof ApiError ? e.message : "Failed to load calls");
       })
       .finally(() => {
         if (id === requestId.current) setLoading(false);
       });
-  }, [dateRange, telecallerId, page]);
+  }, [dateRange, telecallerId, page, view, outcome]);
 
   useEffect(load, [load]);
 
@@ -132,7 +155,8 @@ export default function AllCallsPage() {
 
   const lastPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
   const first = total === 0 ? 0 : page * PAGE_SIZE + 1;
-  const last = page * PAGE_SIZE + rows.length;
+  const shown = view === "every" ? phoneRows.length : rows.length;
+  const last = page * PAGE_SIZE + shown;
 
   const noTelecallers = people !== null && people.length === 0 && !rosterError;
 
@@ -140,7 +164,7 @@ export default function AllCallsPage() {
     <div className="pb-10">
       <PageHeader
         title="All Calls"
-        description="Every recorded call, newest first"
+        description={view === "every" ? "Every phone call with a lead, recorded or not" : "Every recorded call, newest first"}
         action={
           <>
             <label className="sr-only" htmlFor="telecaller-filter">
@@ -205,7 +229,7 @@ export default function AllCallsPage() {
                 Call log
                 <InfoTip
                   label="What this list covers"
-                  text="Every call recorded in the selected window, including calls by founders and admins. Score is the telecaller's handling score for that call (out of 110), not the lead's quality — a call that hasn't finished analysis has no score yet. Outcome is what the telecaller tapped after the call."
+                  text={view === "every" ? "Every call to or from a lead's number on your telecallers' phones, whether or not it was recorded. Calls with numbers that aren't leads are never shown." : "Every call recorded in the selected window, including calls by founders and admins. Score is the telecaller's handling score for that call (out of 110), not the lead's quality — a call that hasn't finished analysis has no score yet. Outcome is what the telecaller tapped after the call."}
                 />
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
@@ -215,6 +239,33 @@ export default function AllCallsPage() {
                     ? "No calls in this range"
                     : `${total.toLocaleString("en-IN")} call${total === 1 ? "" : "s"} in range`}
               </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {view === "every" && (
+                <select
+                  aria-label="Filter by outcome"
+                  value={outcome}
+                  onChange={(e) => changeFilter(() => setOutcome(e.target.value))}
+                  className="h-[34px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600"
+                >
+                  <option value="">Any outcome</option>
+                  {[...Object.entries(OUTCOME_LABEL), ["none", "No outcome tapped"]].map(([k, label]) => (
+                    <option key={k} value={k}>{label} ({counts[k] ?? 0})</option>
+                  ))}
+                </select>
+              )}
+              <div role="group" aria-label="Which calls" className="flex rounded-lg border border-slate-200 p-0.5">
+                {([["recorded", "Recorded"], ["every", "Every call"]] as [View, string][]).map(([v, label]) => (
+                  <button
+                    key={v}
+                    aria-pressed={view === v}
+                    onClick={() => changeFilter(() => setView(v))}
+                    className={cn("rounded-md px-3 py-1.5 text-xs font-semibold", view === v ? "bg-primary-50 text-primary-700" : "text-slate-600 hover:text-slate-900")}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -229,7 +280,7 @@ export default function AllCallsPage() {
             // The banner above already said the fetch failed — don't follow it
             // with an empty state that reads as "nobody called anyone".
             null
-          ) : noTelecallers && rows.length === 0 ? (
+          ) : noTelecallers && shown === 0 ? (
             <div className="px-5 py-12 text-center">
               <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-slate-50 text-slate-400">
                 <PhoneCall className="size-5" />
@@ -243,7 +294,7 @@ export default function AllCallsPage() {
                 <Button size="sm">Invite a telecaller</Button>
               </Link>
             </div>
-          ) : rows.length === 0 ? (
+          ) : shown === 0 ? (
             <div className="px-5 py-12 text-center">
               <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-slate-50 text-slate-400">
                 <PhoneCall className="size-5" />
@@ -253,13 +304,14 @@ export default function AllCallsPage() {
                 {/* Range-aware: "no calls yet" would be wrong for what is
                     really "none inside the window you picked". */}
                 Nothing between {dateRange?.start} and {dateRange?.end}
-                {telecallerId !== ALL_TELECALLERS ? " for this telecaller" : ""}. Widen the dates,
-                or check that recordings are uploading from the mobile app.
+                {telecallerId !== ALL_TELECALLERS ? " for this telecaller" : ""}
+                {view === "every" && outcome ? " with this outcome" : ""}. Widen the dates, or check that{" "}
+                {view === "every" ? "call history is turned on in" : "recordings are uploading from"} the mobile app.
               </p>
             </div>
           ) : (
             <>
-              <div className="overflow-x-auto">
+              {view === "every" ? <PhoneCallTable rows={phoneRows} /> : <div className="overflow-x-auto">
                 <table className="w-full min-w-[920px] text-sm">
                   <thead>
                     <tr className="border-b border-slate-100 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
@@ -326,7 +378,7 @@ export default function AllCallsPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </div>}
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3">
                 <p className="text-xs text-slate-500">
@@ -357,6 +409,48 @@ export default function AllCallsPage() {
           )}
         </Card>
       </div>
+    </div>
+  );
+}
+
+function PhoneCallTable({ rows }: { rows: PhoneCallRow[] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[820px] text-sm">
+        <thead>
+          <tr className="border-b border-slate-100 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            <th scope="col" className="px-5 py-3">Telecaller</th>
+            <th scope="col" className="px-3 py-3">Lead</th>
+            <th scope="col" className="px-3 py-3">Date &amp; time</th>
+            <th scope="col" className="px-3 py-3">Direction</th>
+            <th scope="col" className="px-3 py-3">Duration</th>
+            <th scope="col" className="px-3 py-3">Outcome</th>
+            <th scope="col" className="px-5 py-3 text-right">Recording</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {rows.map((c) => (
+            <tr key={c.id}>
+              <td className="px-5 py-3 font-medium text-slate-700">{c.telecaller_name ?? "Unknown"}</td>
+              <td className="px-3 py-3">
+                <Link href={`/dashboard/leads/detail?id=${c.lead_id}`} className="font-medium text-slate-900 hover:underline">{c.lead_name}</Link>
+                <span className="block font-mono text-xs text-slate-500">{c.phone}</span>
+              </td>
+              <td className="px-3 py-3 font-mono text-xs text-slate-600">{fmtDateTime(c.called_at)}</td>
+              <td className="px-3 py-3 text-slate-600">{DIRECTION_LABEL[c.direction] ?? c.direction}</td>
+              <td className="px-3 py-3 font-mono text-xs text-slate-600">{fmtSeconds(c.duration_seconds)}</td>
+              <td className="px-3 py-3 text-slate-600">{c.disposition ? OUTCOME_LABEL[c.disposition] ?? c.disposition : "—"}</td>
+              <td className="px-5 py-3 text-right">
+                {c.audio_call_id && c.has_audio ? (
+                  <Link href={`/dashboard/calls/detail?id=${c.audio_call_id}`} className="text-xs font-semibold text-primary-700 hover:underline">Open</Link>
+                ) : (
+                  <span className="text-xs text-slate-500">None</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

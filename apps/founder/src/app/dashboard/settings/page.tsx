@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 import Link from "next/link";
-import { Bell, Building2, KeyRound, MessageCircle, PhoneOff, Route, Sparkles, Users, Sheet } from "lucide-react";
+import { Bell, Building2, KeyRound, MessageCircle, PhoneOff, Route, Sparkles, Users, Sheet, Zap } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -26,6 +26,12 @@ const CARDS = [
     title: "Assignment Rules",
     description: "Decide which telecaller gets each new lead.",
     href: "/dashboard/settings/assignment-rules",
+  },
+  {
+    icon: Zap,
+    title: "Automations",
+    description: "Get told, schedule a follow-up or prepare a message when something happens.",
+    href: "/dashboard/settings/automations",
   },
   {
     icon: MessageCircle,

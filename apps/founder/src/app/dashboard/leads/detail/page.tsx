@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { CopyableId } from "@/components/ui/CopyableId";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { ApiError, leadsApi, orgApi, teamApi, type LeadDetail, type TeamMember } from "@/lib/api";
+import { ApiError, leadsApi, orgApi, teamApi, type LeadActivityRow, type LeadDetail, type TeamMember } from "@/lib/api";
 import { cn, formatINR, VERDICT_TONE } from "@/lib/utils";
 
 function EditLeadModal({
@@ -349,6 +349,38 @@ function ConvertToClientModal({
         </label>
       </div>
     </Modal>
+  );
+}
+
+const ACTIVITY_VISIBLE = 8;
+
+/** What happened on this lead besides recorded calls, which have their own table. */
+function ActivityCard({ rows }: { rows: LeadActivityRow[] }) {
+  const [all, setAll] = useState(false);
+  return (
+    <div className="mt-4 px-4 sm:px-6 lg:px-8">
+      <Card className="p-5">
+        <h3 className="text-sm font-semibold text-slate-900">Activity</h3>
+        <p className="mt-0.5 text-xs text-slate-600">Shared messages, unrecorded calls, enquiries and automations</p>
+        <ul className="mt-3 divide-y divide-slate-100">
+          {(all ? rows : rows.slice(0, ACTIVITY_VISIBLE)).map((r, i) => (
+            <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2 text-sm">
+              <span className="min-w-0 text-slate-800">
+                {r.kind === "automation" && <span className="mr-2 text-xs font-semibold text-slate-500">Automation</span>}
+                {r.summary}
+                {r.by && <span className="text-slate-500"> · {r.by}</span>}
+              </span>
+              <span className="shrink-0 font-mono text-xs text-slate-500">{fmtDateTime(r.at)}</span>
+            </li>
+          ))}
+        </ul>
+        {rows.length > ACTIVITY_VISIBLE && (
+          <button onClick={() => setAll(!all)} className="mt-2 text-xs font-semibold text-primary-700 hover:underline">
+            {all ? "Show less" : `Show all ${rows.length}`}
+          </button>
+        )}
+      </Card>
+    </div>
   );
 }
 
@@ -932,7 +964,7 @@ function LeadDetailContent() {
               <div className="flex flex-wrap items-center justify-between gap-2 p-5 pb-3">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900">Every Touchpoint</h3>
-                  <p className="mt-0.5 text-xs text-slate-600">Calls in one thread, newest first</p>
+                  <p className="mt-0.5 text-xs text-slate-600">Recorded calls in one thread, newest first</p>
                 </div>
                 <InfoTip
                   align="right"
@@ -941,7 +973,7 @@ function LeadDetailContent() {
                 />
               </div>
               {lead.touchpoints.length === 0 ? (
-                <p className="px-5 pb-6 text-sm text-slate-600">No contact yet. The first call will show up here.</p>
+                <p className="px-5 pb-6 text-sm text-slate-600">No recorded calls yet. The first one will show up here.</p>
               ) : (
                 <>
                   <div className="overflow-x-auto">
@@ -1057,6 +1089,8 @@ function LeadDetailContent() {
               )}
             </Card>
           </div>
+
+          {lead.activity?.length > 0 && <ActivityCard key={lead.id} rows={lead.activity} />}
 
           {lead.duplicates.length > 0 && (
             <div className="mt-4 px-4 sm:px-6 lg:px-8">

@@ -15,8 +15,8 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import {
-  ApiError, adSpendApi, rulesApi, teamApi,
-  type AssignAction, type AssignmentRule, type RuleGuards, type RuleMatch, type TeamMember,
+  ApiError, adSpendApi, isAssignment, rulesApi, teamApi,
+  type AssignAction, type AssignmentRule, type Rule, type RuleGuards, type RuleMatch, type TeamMember,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -52,7 +52,8 @@ function describeGuards(g: RuleGuards | null) {
 }
 
 export default function AssignmentRulesPage() {
-  const [rules, setRules] = useState<AssignmentRule[] | null>(null);
+  const [all, setAll] = useState<Rule[] | null>(null);
+  const rules = all?.filter(isAssignment) ?? null;
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [editing, setEditing] = useState<AssignmentRule | "new" | null>(null);
   const [deleting, setDeleting] = useState<AssignmentRule | null>(null);
@@ -64,7 +65,7 @@ export default function AssignmentRulesPage() {
       .list()
       .then((r) => {
         setError(null);
-        setRules(r.rules);
+        setAll(r.rules);
       })
       .catch((e) => setError(errMsg(e, "Couldn't load rules")));
   }, []);
@@ -89,9 +90,11 @@ export default function AssignmentRulesPage() {
   }
 
   function move(i: number, by: -1 | 1) {
-    if (!rules) return;
-    const ids = rules.map((r) => r.id);
-    [ids[i], ids[i + by]] = [ids[i + by], ids[i]];
+    if (!all || !rules) return;
+    // Automations share the list, and the server wants every id.
+    const ids = all.map((r) => r.id);
+    const [a, b] = [ids.indexOf(rules[i].id), ids.indexOf(rules[i + by].id)];
+    [ids[a], ids[b]] = [ids[b], ids[a]];
     void run(() => rulesApi.reorder(ids), "Couldn't change the order");
   }
 
@@ -135,7 +138,7 @@ export default function AssignmentRulesPage() {
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-slate-900">{r.name} {!r.enabled && <Badge>Off</Badge>}</p>
                       <p className="mt-1 text-sm text-slate-600">{describeMatch(r.match)}</p>
-                      <p className="text-sm text-slate-600">Goes to: {r.action.type === "assign" ? describeWho(r.action, name) : "—"}</p>
+                      <p className="text-sm text-slate-600">Goes to: {describeWho(r.action, name)}</p>
                       {guards && <p className="mt-1 text-xs text-slate-500">{guards}</p>}
                       {r.enabled && catchAll !== -1 && i > catchAll && (
                         <p className="mt-1 text-xs font-medium text-amber-700">Never reached: rule {catchAll + 1} above already takes every lead.</p>
@@ -145,7 +148,7 @@ export default function AssignmentRulesPage() {
                       <Button variant="ghost" size="sm" aria-label={`Move ${r.name} up`} disabled={busy || i === 0} onClick={() => move(i, -1)}><ArrowUp className="size-4" /></Button>
                       <Button variant="ghost" size="sm" aria-label={`Move ${r.name} down`} disabled={busy || i === rules.length - 1} onClick={() => move(i, 1)}><ArrowDown className="size-4" /></Button>
                       <Button variant="ghost" size="sm" disabled={busy} onClick={() => run(() => rulesApi.update(r.id, { enabled: !r.enabled }), "Couldn't update that rule")}>{r.enabled ? "Turn off" : "Turn on"}</Button>
-                      {r.action.type === "assign" && <Button variant="ghost" size="sm" onClick={() => { setEditing(r); window.scrollTo({ top: 0 }); }}>Edit</Button>}
+                      <Button variant="ghost" size="sm" onClick={() => { setEditing(r); window.scrollTo({ top: 0 }); }}>Edit</Button>
                       <Button variant="ghost" size="sm" onClick={() => setDeleting(r)}>Delete</Button>
                     </div>
                   </li>

@@ -429,7 +429,11 @@ export type LeadDetail = {
   memory: MemoryBubble | null;
   follow_up: LeadFollowUp | null;
   duplicates: DuplicateLead[];
+  /** Everything that isn't a recorded call, newest first. */
+  activity: LeadActivityRow[];
 };
+
+export type LeadActivityRow = { kind: string; summary: string; at: string | null; by: string | null };
 
 /** What PATCH /api/leads/{id}/details returns — deliberately a subset of
  *  LeadDetail. Kept as its own type so it can never be mistaken for one. */
@@ -1825,6 +1829,31 @@ export const orgCallsApi = {
   },
 };
 
+/** A phone call with a lead, recorded or not. */
+export type PhoneCallRow = {
+  id: string;
+  lead_id: string;
+  lead_name: string;
+  telecaller_name: string | null;
+  phone: string;
+  direction: string;
+  called_at: string;
+  duration_seconds: number | null;
+  disposition: string | null;
+  audio_call_id: string | null;
+  has_audio: boolean;
+};
+
+export const phoneCallsApi = {
+  /** `outcome` "none" means the telecaller didn't tap one. Counts ignore the outcome filter. */
+  list(opts: { telecallerId?: string; outcome?: string; start: string; end: string; skip: number; limit: number }) {
+    const q = new URLSearchParams({ start: opts.start, end: opts.end, skip: String(opts.skip), limit: String(opts.limit) });
+    if (opts.telecallerId) q.set("telecaller_id", opts.telecallerId);
+    if (opts.outcome) q.set("outcome", opts.outcome);
+    return authedRequest<{ calls: PhoneCallRow[]; total: number; counts: Record<string, number> }>(`/api/call-log/org?${q}`);
+  },
+};
+
 export type Digest = { date: string; yesterday: string; attention: string; figures: Record<string, number> };
 
 export const digestApi = {
@@ -1864,7 +1893,17 @@ export type RuleMatch = {
   service?: string | string[];
   value_min?: number;
   value_max?: number;
+  verdict?: string | string[];
+  stage?: string | string[];
+  disposition?: string | string[];
 };
+
+/** What an automation does. Messages are only ever prepared: the telecaller
+ *  checks each one and presses send in WhatsApp. */
+export type AutomationAction =
+  | { type: "notify"; to?: "founders" | "owner" | "both"; preset?: string }
+  | { type: "prepare_whatsapp"; template_id: string; preset?: string }
+  | { type: "schedule_follow_up"; in_hours: number; preset?: string };
 
 export type RuleGuards = {
   require_checked_in?: boolean;
@@ -1876,25 +1915,58 @@ export type RuleInput = {
   name: string;
   trigger: string;
   match: RuleMatch | null;
-  action: AssignAction;
+  action: AssignAction | AutomationAction;
   guards: RuleGuards | null;
   enabled: boolean;
 };
 
-export type AssignmentRule = RuleInput & { id: string; position: number };
+export type Rule = RuleInput & { id: string; position: number; runs: boolean };
+export type AssignmentRule = Rule & { action: AssignAction };
+
+/** Assignment rules and automations share one table; each screen shows its own. */
+export const isAssignment = (r: Rule): r is AssignmentRule => r.action.type === "assign" && r.trigger === "lead_created";
+
+export type AutomationPreset = {
+  key: string;
+  title: string;
+  trigger: string;
+  match: RuleMatch | null;
+  action: { type: AutomationAction["type"]; to?: "founders" | "owner" | "both"; preset: string };
+  /** Settings to ask for, with the value to start from. */
+  needs: { template_id?: null; in_hours?: number; value_min?: number };
+};
+
+export type AutomationRun = {
+  id: string;
+  at: string;
+  lead_id: string;
+  lead_name: string;
+  rule_id: string;
+  rule_name: string;
+  why: string;
+  result: string;
+  done: boolean;
+};
 
 export const rulesApi = {
   list() {
-    return authedRequest<{ rules: AssignmentRule[] }>("/api/automation-rules");
+    return authedRequest<{ rules: Rule[] }>("/api/automation-rules");
+  },
+  presets() {
+    return authedRequest<{ presets: AutomationPreset[] }>("/api/automation-rules/presets");
+  },
+  /** `counts` is how often each rule worked in the last 30 days, by rule id. */
+  runs() {
+    return authedRequest<{ counts: Record<string, number>; runs: AutomationRun[] }>("/api/automation-rules/runs?limit=30");
   },
   create(input: RuleInput) {
-    return authedRequest<AssignmentRule>("/api/automation-rules", { method: "POST", body: JSON.stringify(input) });
+    return authedRequest<Rule>("/api/automation-rules", { method: "POST", body: JSON.stringify(input) });
   },
   update(id: string, input: Partial<RuleInput>) {
-    return authedRequest<AssignmentRule>(`/api/automation-rules/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+    return authedRequest<Rule>(`/api/automation-rules/${id}`, { method: "PATCH", body: JSON.stringify(input) });
   },
   reorder(ids: string[]) {
-    return authedRequest<{ rules: AssignmentRule[] }>("/api/automation-rules/reorder", { method: "POST", body: JSON.stringify({ ids }) });
+    return authedRequest<{ rules: Rule[] }>("/api/automation-rules/reorder", { method: "POST", body: JSON.stringify({ ids }) });
   },
   remove(id: string) {
     return authedRequest<unknown>(`/api/automation-rules/${id}`, { method: "DELETE" });
